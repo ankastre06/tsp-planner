@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Tiny Saga Planner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141a4d">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Planner">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-512.png">
+<style>
+:root{
+  --bg:#0d1236; --bg2:#141a4d; --card:#1c2363; --card2:#232b78; --line:#343e91;
+  --text:#f4f5ff; --mute:#a9b0e6;
+  --pink:#f0608a; --yellow:#ffb62e; --blue:#4aa3f0; --purple:#8a5cf0; --green:#3dc9a0;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{background:var(--bg)}
+body{margin:0;min-height:100vh;color:var(--text);
+  font:17px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;
+  background:linear-gradient(180deg,var(--bg2),var(--bg) 60%);background-attachment:fixed;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) calc(40px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+}
+main{max-width:560px;margin:0 auto;padding:14px 16px}
+header.top{display:flex;align-items:center;gap:12px;margin:6px 0 16px}
+header.top img{width:48px;height:48px;border-radius:12px}
+header.top h1{font-size:22px;margin:0;line-height:1.1}
+header.top small{display:block;color:var(--mute);font-size:13px}
+header.top .grow{flex:1}
+.gear{display:inline-flex;align-items:center;justify-content:center;min-width:48px;min-height:48px;border-radius:14px;border:2px solid var(--line);color:var(--text);text-decoration:none;font-size:22px}
+h2{font-size:15px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:26px 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px;margin-bottom:14px}
+.card.today{border-color:var(--yellow);box-shadow:0 0 0 1px #ffb62e55,0 8px 30px #0006}
+.card.done{border-color:var(--green)}
+.row{display:flex;gap:12px;align-items:center}
+.thumb{width:76px;height:76px;border-radius:14px;background:var(--card2) center/cover no-repeat;flex:none;display:grid;place-items:center;font-size:30px}
+.grow{flex:1;min-width:0}
+.title{font-weight:700;font-size:18px;line-height:1.25}
+.meta{color:var(--mute);font-size:14px}
+.badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.badge{font-size:12px;font-weight:700;padding:3px 10px;border-radius:99px;color:#101440}
+.badge.tiktok{background:var(--blue)} .badge.instagram{background:var(--pink)} .badge.youtube{background:var(--yellow)}
+.badge.ok{background:var(--green)} .badge.warn{background:#ffb3b3}
+.pill{display:inline-block;font-size:12px;font-weight:800;padding:3px 10px;border-radius:99px;background:var(--yellow);color:#101440;margin-bottom:8px}
+.pill.green{background:var(--green)}
+a.item{display:block;text-decoration:none;color:inherit}
+.item .card{margin-bottom:10px}
+.go{color:var(--yellow);font-weight:800;font-size:15px;margin-top:8px}
+.back{display:inline-flex;align-items:center;min-height:48px;color:var(--yellow);font-weight:700;text-decoration:none;font-size:17px}
+.media{width:100%;border-radius:16px;background:#000;display:block;max-height:60vh;object-fit:contain}
+.mediabox{position:relative;border-radius:16px;overflow:hidden;background:#0a0d2c;min-height:140px;display:grid;place-items:center}
+.mediabox .ph{padding:24px;text-align:center;color:var(--mute)}
+.block{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;margin-top:16px;border-left:6px solid var(--blue)}
+.block.instagram{border-left-color:var(--pink)} .block.youtube{border-left-color:var(--yellow)} .block.tiktok{border-left-color:var(--blue)}
+.block.is-done{background:#16443f33;border-color:var(--green)}
+.block h3{margin:0 0 10px;font-size:20px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.cap{white-space:pre-wrap;background:#0d1236aa;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:14px;color:var(--mute);max-height:130px;overflow:auto;margin:0 0 10px;word-break:break-word}
+.step{font-size:13px;color:var(--mute);margin:12px 0 6px;font-weight:700}
+.btn{appearance:none;border:0;width:100%;min-height:56px;border-radius:16px;font:700 18px/1.2 inherit;font-family:inherit;color:#101440;
+  background:var(--yellow);padding:12px 16px;margin:6px 0;display:flex;align-items:center;justify-content:center;gap:10px;text-decoration:none;cursor:pointer;text-align:center;position:relative;overflow:hidden}
+.btn:active{transform:scale(.98);filter:brightness(.92)}
+.btn:focus-visible,.gear:focus-visible,a.item:focus-visible,.back:focus-visible{outline:3px solid var(--yellow);outline-offset:3px}
+.btn.pink{background:var(--pink)} .btn.blue{background:var(--blue)} .btn.purple{background:var(--purple);color:#fff} .btn.green{background:var(--green)}
+.btn.ghost{background:transparent;border:2px solid var(--line);color:var(--text)}
+.btn.danger{background:transparent;border:2px solid #ff8a8a;color:#ffb3b3}
+.btn[disabled]{opacity:.55;cursor:wait}
+.btn.copied,.btn.doneon{background:var(--green)}
+/* dosya secici: gorunur dugme, input ustune serili ve saydam (iOS'ta en guvenilir yol) */
+.btn:focus-within{outline:3px solid var(--yellow);outline-offset:3px}
+.btn input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:0}
+.spin{width:20px;height:20px;border-radius:50%;border:3px solid #10144055;border-top-color:#101440;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.note{background:#ffb62e22;border:1px solid #ffb62e66;border-radius:12px;padding:10px 12px;font-size:14px;margin:10px 0 0}
+.msg{font-size:14px;margin:6px 2px;min-height:18px;color:var(--mute)}
+.msg.err{color:#ffb3b3} .msg.ok{color:#8ff0cf}
+.empty{color:var(--mute);padding:10px 2px}
+.dateinfo{font-size:15px;color:var(--mute);margin:10px 2px}
+.dateinfo b{color:var(--text)}
+progress{width:100%;height:14px;margin:10px 0 4px;accent-color:var(--yellow)}
+ol.howto{padding-left:22px;color:var(--mute);font-size:15px;margin:8px 0}
+ol.howto li{margin:4px 0}
+.stat{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
+.stat:last-child{border-bottom:0}
+.stat span:first-child{color:var(--mute)}
+details{margin-top:8px;font-size:13px;color:var(--mute)}
+details ul{margin:6px 0;padding-left:18px;word-break:break-all}
+</style>
+</head>
+<body>
+<main id="app" aria-live="polite"><p class="empty">Yükleniyor…</p></main>
+
+<script>
+(function(){
+'use strict';
+var APP=document.getElementById('app');
+var DATA=[];            /* gonderi listesi (IndexedDB'den) */
+var DONE={};            /* {id:{platform:true}} (IndexedDB'de) */
+var HAVE={};            /* mevcut medya anahtarlari: {anahtar:true} */
+var DB=null;
+var DB_NAME='tinysaga_planner',DB_VER=1;
+var PLAT={
+  tiktok:{ad:'TikTok',sema:'tiktok://'},
+  instagram:{ad:'Instagram',sema:'instagram://app'},
+  youtube:{ad:'YouTube Shorts',sema:'youtube://'}
+};
+var cache={id:null,file:null,objUrl:null,state:'idle',err:null};
+var thumbUrls=[];
+
+/* ================= IndexedDB ================= */
+function openDB(){
+  return new Promise(function(res,rej){
+    if(!window.indexedDB){rej(new Error('Bu tarayıcı IndexedDB desteklemiyor.'));return;}
+    var r=indexedDB.open(DB_NAME,DB_VER);
+    r.onupgradeneeded=function(){
+      var db=r.result;
+      if(!db.objectStoreNames.contains('kv'))db.createObjectStore('kv');
+      if(!db.objectStoreNames.contains('media'))db.createObjectStore('media');
+    };
+    r.onsuccess=function(){res(r.result);};
+    r.onerror=function(){rej(r.error);};
+    r.onblocked=function(){rej(new Error('Veritabanı başka bir sekmede açık. Diğer sekmeleri kapatıp tekrar dene.'));};
+  });
+}
+function txDone(tx){
+  return new Promise(function(res,rej){
+    tx.oncomplete=function(){res();};
+    tx.onabort=function(){rej(tx.error||new Error('İşlem iptal edildi'));};
+    tx.onerror=function(ev){/* abort'a duser */};
+  });
+}
+function idbGet(store,key){
+  return new Promise(function(res,rej){
+    var tx=DB.transaction(store,'readonly');var r=tx.objectStore(store).get(key);
+    r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};
+  });
+}
+function idbPut(store,key,val){
+  var tx=DB.transaction(store,'readwrite');
+  var p=txDone(tx);
+  try{tx.objectStore(store).put(val,key);}catch(e){try{tx.abort();}catch(_){}return Promise.reject(e);}
+  return p;
+}
+function idbKeys(store){
+  return new Promise(function(res,rej){
+    var tx=DB.transaction(store,'readonly');var os=tx.objectStore(store);
+    if(os.getAllKeys){var r=os.getAllKeys();r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};return;}
+    var out=[];var c=os.openKeyCursor?os.openKeyCursor():os.openCursor();
+    c.onsuccess=function(){var cur=c.result;if(cur){out.push(cur.key);cur.continue();}else res(out);};
+    c.onerror=function(){rej(c.error);};
+  });
+}
+function idbClearAll(){
+  var tx=DB.transaction(['kv','media'],'readwrite');var p=txDone(tx);
+  tx.objectStore('kv').clear();tx.objectStore('media').clear();return p;
+}
+function isQuota(e){
+  if(!e)return false;
+  return e.name==='QuotaExceededError'||e.code===22||/quota|space|disk|storage/i.test(String(e.message||''));
+}
+function quotaMsg(){
+  return 'Telefonda bu uygulamaya ayrılan depolama alanı doldu. '+
+    'Şimdiye kadar yüklenen dosyalar duruyor, uygulama onlarla çalışır. '+
+    'Çözüm: iPhone Ayarlar > Genel > iPhone Saklama Alanı\'ndan yer aç, sonra Ayarlar\'dan "Veriyi güncelle" ile '+
+    'eksik dosyaları (örneğin yalnız yaklaşan haftanın videolarını) tekrar seç.';
+}
+
+/* ================= yardimcilar ================= */
+function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;}
+function pad(n){return (n<10?'0':'')+n;}
+function todayStr(){
+  var q=new URLSearchParams(location.search).get('d'); /* test: ?d=YYYY-AA-GG */
+  if(q&&q.length===10)return q;
+  var d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+}
+function fmtDate(g){
+  var p=g.tarih.split('-');var d=new Date(+p[0],+p[1]-1,+p[2],12);
+  return d.toLocaleDateString('tr-TR',{weekday:'long',day:'numeric',month:'long'})+' · '+g.saat;
+}
+function mb(n){return (n/1048576).toFixed(n<10485760?1:0)+' MB';}
+function baseName(s){return String(s||'').split('/').pop().split('\\').pop();}
+function mkey(g){return baseName(g.medya).toLowerCase();}
+function hasMedia(g){return !!HAVE[mkey(g)];}
+function isVideo(g){return /\.(mp4|mov|m4v)$/i.test(g.medya);}
+function mimeOf(name,fallback){
+  var m=String(name).toLowerCase();
+  if(/\.mp4$|\.m4v$/.test(m))return 'video/mp4';
+  if(/\.mov$/.test(m))return 'video/quicktime';
+  if(/\.png$/.test(m))return 'image/png';
+  if(/\.jpe?g$/.test(m))return 'image/jpeg';
+  if(/\.heic$/.test(m))return 'image/heic';
+  return fallback||'application/octet-stream';
+}
+function isPlatDone(g,p){return !!(DONE[g.id]&&DONE[g.id][p]);}
+function isComplete(g){return g.platformlar.every(function(p){return isPlatDone(g,p);});}
+function togglePlat(g,p){
+  DONE[g.id]=DONE[g.id]||{};
+  if(DONE[g.id][p])delete DONE[g.id][p];else DONE[g.id][p]=true;
+  idbPut('kv','done',DONE).catch(function(e){alert('İşaret kaydedilemedi: '+(e&&e.message||e));});
+}
+function badges(g){
+  var w=el('div','badges');
+  g.platformlar.forEach(function(p){
+    var d=isPlatDone(g,p);
+    w.appendChild(el('span','badge '+(d?'ok':p),(d?'✓ ':'')+PLAT[p].ad));
+  });
+  if(!hasMedia(g))w.appendChild(el('span','badge warn','Dosya eksik'));
+  return w;
+}
+function normalizeData(j){
+  var arr=Array.isArray(j)?j:(j&&Array.isArray(j.gonderiler)?j.gonderiler:null);
+  if(!arr||!arr.length)throw new Error('Dosyada gönderi listesi bulunamadı.');
+  arr.forEach(function(g,i){
+    if(!g||!g.id||!g.medya||!g.tarih||!g.saat)throw new Error((i+1)+'. kayıtta id/medya/tarih/saat eksik.');
+    g.medya=baseName(g.medya);
+    g.platformlar=(g.platformlar||[]).filter(function(p){return PLAT[p];});
+  });
+  return arr.slice().sort(function(a,b){return (a.tarih+a.saat+a.id)<(b.tarih+b.saat+b.id)?-1:1;});
+}
+function findById(id){return DATA.filter(function(x){return x.id===id;})[0];}
+/* dosya adini gonderiye esle: tam ad, buyuk/kucuk harf ve uzanti duyarsiz.
+   Yalniz gNN_ onekine bakilmaz: eski paketlerde ayni onekler baska gonderilere aitti. */
+function stem(n){return baseName(n).toLowerCase().replace(/\.[a-z0-9]{1,5}$/,'');}
+function matchItem(name){
+  var n=baseName(name).toLowerCase();
+  var hit=DATA.filter(function(g){return mkey(g)===n;})[0];
+  if(hit)return hit;
+  var s=stem(n);
+  return DATA.filter(function(g){return stem(g.medya)===s;})[0]||null;
+}
+function refreshHave(){
+  return idbKeys('media').then(function(keys){HAVE={};keys.forEach(function(k){HAVE[k]=true;});});
+}
+
+/* ================= kopyala ================= */
+function copyText(text,btn){
+  function ok(){
+    btn.classList.add('copied');var old=btn.dataset.l;btn.textContent='Kopyalandı ✓';
+    setTimeout(function(){btn.classList.remove('copied');btn.textContent=old;},1800);
+  }
+  function fallback(){
+    try{
+      var ta=document.createElement('textarea');ta.value=text;ta.setAttribute('readonly','');
+      ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);
+      ta.select();ta.setSelectionRange(0,text.length);
+      var r=document.execCommand('copy');document.body.removeChild(ta);
+      if(r)ok();else btn.textContent='Kopyalanamadı';
+    }catch(e){btn.textContent='Kopyalanamadı';}
+  }
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(ok,fallback);
+  else fallback();
+}
+function copyBtn(label,text,cls){
+  var b=el('button','btn '+(cls||''),label);b.type='button';b.dataset.l=label;
+  b.addEventListener('click',function(){copyText(text,b);});
+  return b;
+}
+
+/* ================= medya onbellegi (kart acilinca File hazir) ================= */
+function resetCache(){
+  if(cache.objUrl){try{URL.revokeObjectURL(cache.objUrl);}catch(e){}}
+  cache={id:null,file:null,objUrl:null,state:'idle',err:null};
+}
+function prefetch(g,onChange){
+  resetCache();
+  cache.id=g.id;cache.state='loading';
+  var myId=g.id;
+  idbGet('media',mkey(g)).then(function(rec){
+    if(cache.id!==myId)return;
+    if(!rec||!rec.blob){cache.state='missing';onChange();return;}
+    var type=rec.type||mimeOf(g.medya);
+    var f;
+    try{f=new File([rec.blob],baseName(g.medya),{type:type});}
+    catch(e){f=new Blob([rec.blob],{type:type});try{f.name=baseName(g.medya);}catch(_){}}
+    cache.file=f;cache.objUrl=URL.createObjectURL(f);cache.state='ready';
+    onChange();
+  }).catch(function(e){
+    if(cache.id!==myId)return;
+    cache.state='error';cache.err=e;onChange();
+  });
+}
+
+/* ================= paylas ================= */
+function canShareFiles(f){
+  try{return !!(navigator.share&&navigator.canShare&&navigator.canShare({files:[f]}));}catch(e){return false;}
+}
+function doShare(msgEl,asSave){
+  if(cache.state!=='ready'){msgEl.className='msg';msgEl.textContent='Dosya hâlâ hazırlanıyor, bitince tekrar dokun.';return;}
+  var f=cache.file;
+  if(!canShareFiles(f)){
+    msgEl.className='msg err';
+    msgEl.textContent='Bu cihaz/tarayıcı dosya paylaşımını desteklemiyor (masaüstünde normal). iPhone Safari\'de çalışır. Şimdilik "Dosyayı indir" düğmesini kullan.';
+    return;
+  }
+  /* Kullanici etkinlestirmesi bozulmasin diye share cagrisindan once hicbir await yok: File kart acilinca hazirlandi. */
+  navigator.share({files:[f]}).then(function(){
+    msgEl.className='msg';msgEl.textContent=asSave?'Paylaşım menüsü kapandı. Kaydettiysen Fotoğraflar\'a bak.':'Paylaşım menüsü kapandı.';
+  }).catch(function(e){
+    if(e&&e.name==='AbortError'){msgEl.className='msg';msgEl.textContent='Vazgeçildi.';}
+    else{msgEl.className='msg err';msgEl.textContent='Paylaşım açılamadı: '+((e&&e.message)||e)+'. "Dosyayı indir" dene.';}
+  });
+}
+var shareBtns=[];
+function shareBtn(g,label,cls,msgEl,asSave){
+  var b=el('button','btn '+cls);b.type='button';
+  function paint(){
+    b.textContent='';
+    if(cache.state==='loading'){b.disabled=true;b.appendChild(el('span','spin'));b.appendChild(document.createTextNode(' Hazırlanıyor…'));}
+    else if(cache.state==='error'){b.disabled=false;b.textContent='Dosya okunamadı, tekrar dene';}
+    else if(cache.state==='missing'){b.disabled=true;b.textContent='Önce dosyayı seç (yukarıda)';}
+    else{b.disabled=false;b.textContent=label;}
+  }
+  paint();b._paint=paint;
+  b.addEventListener('click',function(){
+    if(cache.state==='error'){prefetch(g,repaintAll);repaintAll();return;}
+    doShare(msgEl,asSave);
+  });
+  return b;
+}
+function repaintAll(){
+  shareBtns.forEach(function(b){if(b.isConnected)b._paint();});
+  var box=document.getElementById('mbox');
+  if(box&&box.dataset.state!==cache.state){box.dataset.state=cache.state;paintMediaBox(box);}
+  var dl=document.getElementById('dl');
+  if(dl){if(cache.state==='ready'){dl.href=cache.objUrl;dl.style.display='';}else dl.style.display='none';}
+}
+function paintMediaBox(box){
+  var g=findById(box.dataset.id);if(!g)return;
+  box.textContent='';
+  if(cache.state==='ready'){
+    if(isVideo(g)){
+      var v=document.createElement('video');v.className='media';v.controls=true;v.playsInline=true;v.setAttribute('playsinline','');
+      v.preload='metadata';v.src=cache.objUrl;box.appendChild(v);
+    }else{
+      var im=document.createElement('img');im.className='media';im.src=cache.objUrl;im.alt='Gönderi görseli';box.appendChild(im);
+    }
+  }else if(cache.state==='missing'){
+    var w=el('div','ph');
+    w.appendChild(el('p','','Bu gönderinin dosyası telefonda yok.'));
+    w.appendChild(el('p','meta','Beklenen dosya: '+baseName(g.medya)));
+    var m=el('div','msg');m.setAttribute('role','status');
+    w.appendChild(filePickBtn('Bu gönderinin dosyasını seç','yellow',isVideo(g)?'video/*':'image/*',false,function(files){
+      var f=files[0];if(!f)return;
+      m.className='msg';m.textContent='Kaydediliyor… ('+mb(f.size)+')';
+      storeMedia(g,f).then(function(){
+        HAVE[mkey(g)]=true;m.className='msg ok';m.textContent='Kaydedildi.';
+        prefetch(g,repaintAll);repaintAll();
+      }).catch(function(e){
+        m.className='msg err';m.textContent=isQuota(e)?quotaMsg():'Kaydedilemedi: '+((e&&e.message)||e);
+      });
+    }));
+    w.appendChild(m);box.appendChild(w);
+  }else if(cache.state==='error'){
+    box.appendChild(el('div','ph','Dosya okunamadı: '+((cache.err&&cache.err.message)||cache.err)));
+  }else{
+    box.appendChild(el('div','ph',isVideo(g)?'Video hazırlanıyor…':'Görsel hazırlanıyor…'));
+  }
+}
+
+/* ================= dosya secici ================= */
+function filePickBtn(label,cls,accept,multiple,onFiles){
+  var b=el('label','btn '+cls);
+  b.appendChild(el('span','',label));
+  var inp=document.createElement('input');inp.type='file';inp.accept=accept;if(multiple)inp.multiple=true;
+  inp.setAttribute('aria-label',label);
+  inp.addEventListener('change',function(){
+    var fs=Array.prototype.slice.call(inp.files||[]);
+    if(fs.length)onFiles(fs,inp);
+    try{inp.value='';}catch(e){}
+  });
+  b.appendChild(inp);
+  return b;
+}
+var ACCEPT_ALL='video/*,image/*,application/json,.json';
+
+/* ================= iceri aktarma ================= */
+function readBuf(f){
+  if(f.arrayBuffer)return f.arrayBuffer();
+  return new Promise(function(res,rej){var fr=new FileReader();fr.onload=function(){res(fr.result);};fr.onerror=function(){rej(fr.error);};fr.readAsArrayBuffer(f);});
+}
+function readText(f){
+  if(f.text)return f.text();
+  return new Promise(function(res,rej){var fr=new FileReader();fr.onload=function(){res(fr.result);};fr.onerror=function(){rej(fr.error);};fr.readAsText(f);});
+}
+/* Secilen dosya gecici olabilir (iOS): icerigi okuyup kendi Blob'umuz olarak sakla. */
+function storeMedia(g,f){
+  var type=mimeOf(g.medya,f.type);
+  return readBuf(f).then(function(buf){
+    var blob=new Blob([buf],{type:type});
+    return idbPut('media',mkey(g),{name:baseName(g.medya),type:type,size:blob.size,blob:blob,t:Date.now()});
+  });
+}
+function requestPersist(){
+  try{if(navigator.storage&&navigator.storage.persist)return navigator.storage.persist().catch(function(){return false;});}catch(e){}
+  return Promise.resolve(false);
+}
+/* ui: {bar, status, out} */
+function importFiles(files,ui){
+  var jsons=[],medias=[],ignored=[];
+  files.forEach(function(f){
+    var n=f.name.toLowerCase();
+    if(/\.json$/.test(n)||f.type==='application/json')jsons.push(f);
+    else if(/\.(ics|txt|md|ds_store)$/.test(n)||n.charAt(0)==='.')ignored.push(f);
+    else medias.push(f);
+  });
+  var report={yeni:0,atlanan:0,eslesmeyen:[],hata:null,kota:false,json:false,yoksay:ignored.map(function(f){return f.name;})};
+  var persistP=requestPersist();
+  ui.status.className='msg';ui.status.textContent='Dosyalar okunuyor…';
+  var step=Promise.resolve();
+  if(jsons.length){
+    var jf=jsons.filter(function(f){return /gonderiler/i.test(f.name);})[0]||jsons[0];
+    step=readText(jf).then(function(t){
+      var arr=normalizeData(JSON.parse(t.replace(/^\uFEFF/,'')));
+      return idbPut('kv','gonderiler',arr).then(function(){DATA=arr;report.json=true;});
+    }).catch(function(e){throw new Error('Gönderi listesi okunamadı ('+jf.name+'): '+((e&&e.message)||e));});
+  }
+  return step.then(function(){
+    if(!DATA.length)throw new Error('Gönderi listesi (gonderiler.json) seçilmedi. Paket klasöründeki tüm dosyaları birlikte seç.');
+    var jobs=[];
+    medias.forEach(function(f){
+      var g=matchItem(f.name);
+      if(!g){report.eslesmeyen.push(f.name);return;}
+      jobs.push({g:g,f:f});
+    });
+    var total=jobs.reduce(function(s,j){return s+j.f.size;},0)||1,doneB=0,i=0;
+    ui.bar.max=total;ui.bar.value=0;
+    function next(){
+      if(i>=jobs.length)return Promise.resolve();
+      var j=jobs[i++];
+      ui.status.className='msg';
+      ui.status.textContent='Kaydediliyor '+i+'/'+jobs.length+' · '+mb(doneB)+' / '+mb(total);
+      return storeMedia(j.g,j.f).then(function(){
+        HAVE[mkey(j.g)]=true;report.yeni++;doneB+=j.f.size;ui.bar.value=doneB;
+        return next();
+      });
+    }
+    return next();
+  }).catch(function(e){
+    report.hata=e;report.kota=isQuota(e);
+  }).then(function(){
+    return refreshHave().catch(function(){});
+  }).then(function(){
+    return persistP;
+  }).then(function(persisted){
+    report.persist=persisted;
+    showReport(report,ui);
+    return report;
+  });
+}
+function showReport(r,ui){
+  var miss=DATA.filter(function(g){return !hasMedia(g);});
+  ui.out.textContent='';
+  if(r.hata){
+    ui.status.className='msg err';
+    ui.status.textContent=r.kota?quotaMsg():String((r.hata&&r.hata.message)||r.hata);
+  }else{
+    ui.status.className='msg ok';
+    ui.status.textContent='Tamamlandı.';
+    ui.bar.value=ui.bar.max;
+  }
+  var box=el('div','card');
+  function stat(a,b){var d=el('div','stat');d.appendChild(el('span','',a));d.appendChild(el('span','',b));box.appendChild(d);}
+  stat('Gönderi listesi',r.json?'yüklendi ('+DATA.length+' kayıt)':(DATA.length?'öncekisi kullanıldı ('+DATA.length+')':'yok'));
+  stat('Bu seferde kaydedilen medya',String(r.yeni));
+  stat('Medyası tam gönderi',(DATA.length-miss.length)+' / '+DATA.length);
+  stat('Eşleşmeyen dosya',String(r.eslesmeyen.length));
+  if(r.yoksay.length)stat('Yok sayılan dosya',String(r.yoksay.length));
+  stat('Kalıcı depolama',r.persist?'izin verildi':'izin yok / bilinmiyor');
+  if(r.eslesmeyen.length){
+    var d1=el('details');d1.appendChild(el('summary','','Eşleşmeyen dosyalar'));
+    var u1=el('ul');r.eslesmeyen.forEach(function(n){u1.appendChild(el('li','',n));});d1.appendChild(u1);box.appendChild(d1);
+  }
+  if(miss.length){
+    var d2=el('details');d2.appendChild(el('summary','','Dosyası eksik gönderiler ('+miss.length+')'));
+    var u2=el('ul');miss.forEach(function(g){u2.appendChild(el('li','',g.id+' · '+baseName(g.medya)));});d2.appendChild(u2);box.appendChild(d2);
+  }
+  ui.out.appendChild(box);
+  if(DATA.length){
+    var go=el('button','btn green','Devam et →');go.type='button';
+    go.addEventListener('click',function(){route();});
+    ui.out.appendChild(go);
+  }
+}
+function importPanel(title,intro){
+  var wrap=el('section','card');
+  wrap.appendChild(el('div','title',title));
+  if(intro)wrap.appendChild(intro);
+  var bar=document.createElement('progress');bar.max=1;bar.value=0;bar.setAttribute('aria-label','Yükleme ilerlemesi');bar.hidden=true;
+  var status=el('div','msg');status.setAttribute('role','status');
+  var out=el('div');
+  var busy=false;
+  var pick=filePickBtn('Dosyaları seç','yellow',ACCEPT_ALL,true,function(files,inp){
+    if(busy)return;busy=true;inp.disabled=true;bar.hidden=false;out.textContent='';
+    importFiles(files,{bar:bar,status:status,out:out}).then(function(){busy=false;inp.disabled=false;});
+  });
+  wrap.appendChild(pick);wrap.appendChild(bar);wrap.appendChild(status);wrap.appendChild(out);
+  return wrap;
+}
+
+/* ================= takvim (.ics) ================= */
+function icsEsc(s){return String(s).replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r?\n/g,'\\n');}
+function icsFold(line){
+  var enc=new TextEncoder(),out=[],cur='',curB=0,lim=75;
+  for(var ch of line){
+    var b=enc.encode(ch).length;
+    if(curB+b>lim){out.push(cur);cur=' '+ch;curB=1+b;lim=75;}
+    else{cur+=ch;curB+=b;}
+  }
+  out.push(cur);return out.join('\r\n');
+}
+function icsTime(tarih,saat,addMin){
+  var p=tarih.split('-'),h=saat.split(':');
+  var d=new Date(Date.UTC(+p[0],+p[1]-1,+p[2],+h[0],+h[1]+addMin));
+  return d.getUTCFullYear()+pad(d.getUTCMonth()+1)+pad(d.getUTCDate())+'T'+pad(d.getUTCHours())+pad(d.getUTCMinutes())+'00';
+}
+function buildIcs(){
+  var base=location.origin+location.pathname;
+  var now=new Date(),stamp=now.getUTCFullYear()+pad(now.getUTCMonth()+1)+pad(now.getUTCDate())+'T'+pad(now.getUTCHours())+pad(now.getUTCMinutes())+'00Z';
+  var L=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Tiny Saga//Planner//TR','CALSCALE:GREGORIAN','METHOD:PUBLISH',
+    'X-WR-CALNAME:Tiny Saga Paylasim','X-WR-TIMEZONE:Europe/Istanbul',
+    'BEGIN:VTIMEZONE','TZID:Europe/Istanbul','BEGIN:STANDARD','DTSTART:19700101T000000','TZOFFSETFROM:+0300','TZOFFSETTO:+0300','TZNAME:+03','END:STANDARD','END:VTIMEZONE'];
+  DATA.forEach(function(g){
+    var url=base+'#'+g.id,sum='Tiny Saga: '+g.ad+' paylaş';
+    var pl=g.platformlar.map(function(p){return PLAT[p].ad;}).join(', ');
+    L.push('BEGIN:VEVENT','UID:'+g.id+'-v2@tinysaga-planner','DTSTAMP:'+stamp,
+      'DTSTART;TZID=Europe/Istanbul:'+icsTime(g.tarih,g.saat,-5),'DTEND;TZID=Europe/Istanbul:'+icsTime(g.tarih,g.saat,5),
+      'SUMMARY:'+icsEsc(sum),'URL:'+url,
+      'DESCRIPTION:'+icsEsc('Yayın saati '+g.saat+'. Platformlar: '+pl+'.\nUygulama: '+url),
+      'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+icsEsc(sum),'TRIGGER:PT0M','END:VALARM','END:VEVENT');
+  });
+  L.push('END:VCALENDAR');
+  return L.map(icsFold).join('\r\n')+'\r\n';
+}
+var icsUrl=null;
+function icsFile(){
+  var txt=buildIcs();
+  var f;try{f=new File([txt],'tiny-saga-takvim.ics',{type:'text/calendar'});}catch(e){f=new Blob([txt],{type:'text/calendar'});}
+  return f;
+}
+
+/* ================= gorunumler ================= */
+function clearThumbs(){thumbUrls.forEach(function(u){try{URL.revokeObjectURL(u);}catch(e){}});thumbUrls=[];}
+var thumbObs=null;
+function loadThumb(t){
+  var g=findById(t.dataset.id);if(!g||isVideo(g)||!hasMedia(g))return;
+  idbGet('media',mkey(g)).then(function(rec){
+    if(!rec||!rec.blob||!t.isConnected)return;
+    var u=URL.createObjectURL(rec.blob);thumbUrls.push(u);t.style.backgroundImage='url("'+u+'")';t.textContent='';
+  }).catch(function(){});
+}
+function header(sub){
+  var head=el('header','top');
+  var img=el('img');img.src='apple-touch-icon.png';img.alt='';img.width=48;img.height=48;
+  var hd=el('div','grow');hd.appendChild(el('h1','','Tiny Saga Planner'));
+  if(sub)hd.appendChild(el('small','',sub));
+  head.appendChild(img);head.appendChild(hd);
+  if(DATA.length){var gear=el('a','gear','⚙');gear.href='#ayarlar';gear.setAttribute('aria-label','Ayarlar');head.appendChild(gear);}
+  return head;
+}
+function listItem(g,cls){
+  var a=el('a','item');a.href='#'+g.id;
+  var c=el('div','card '+(cls||'')+(isComplete(g)?' done':''));
+  var r=el('div','row');
+  var t=el('div','thumb',isVideo(g)?'🎬':(hasMedia(g)?'':'🖼'));t.dataset.id=g.id;t.setAttribute('aria-hidden','true');
+  if(!isVideo(g)&&hasMedia(g)){if(thumbObs)thumbObs.observe(t);else loadThumb(t);}
+  r.appendChild(t);
+  var m=el('div','grow');
+  m.appendChild(el('div','title',g.ad));
+  m.appendChild(el('div','meta',fmtDate(g)));
+  m.appendChild(badges(g));
+  r.appendChild(m);c.appendChild(r);a.appendChild(c);return a;
+}
+function renderHome(){
+  resetCache();shareBtns=[];clearThumbs();
+  if(thumbObs)thumbObs.disconnect();
+  thumbObs=('IntersectionObserver' in window)?new IntersectionObserver(function(es){
+    es.forEach(function(e){if(e.isIntersecting){thumbObs.unobserve(e.target);loadThumb(e.target);}});
+  },{rootMargin:'300px'}):null;
+  APP.textContent='';
+  var miss=DATA.filter(function(g){return !hasMedia(g);}).length;
+  APP.appendChild(header(DATA.length+' gönderi · '+DATA.filter(isComplete).length+' tamamlandı'+(miss?' · '+miss+' dosya eksik':'')));
+  if(miss){
+    var n=el('a','item');n.href='#ayarlar';
+    n.appendChild(el('div','note',miss+' gönderinin dosyası eksik. Ayarlar > "Veriyi güncelle" ile eksikleri seç →'));
+    APP.appendChild(n);
+  }
+  var today=todayStr();
+  var todays=DATA.filter(function(g){return g.tarih===today;});
+  var upcoming=DATA.filter(function(g){return g.tarih>today;});
+  var past=DATA.filter(function(g){return g.tarih<today;}).reverse();
+  var hero=todays.length?todays:(upcoming.length?[upcoming[0]]:[]);
+  if(hero.length){
+    APP.appendChild(el('h2','',todays.length?'Bugün':'Sıradaki'));
+    hero.forEach(function(g){
+      var a=listItem(g,'today');var card=a.firstChild;
+      card.insertBefore(el('span','pill'+(isComplete(g)?' green':''),isComplete(g)?'Tamamlandı ✓':(todays.length?'BUGÜN':'SIRADAKİ')),card.firstChild);
+      card.appendChild(el('div','go',isComplete(g)?'Gözden geçir →':'Paylaşmaya başla →'));
+      APP.appendChild(a);
+    });
+  }else APP.appendChild(el('p','empty','Yaklaşan gönderi yok.'));
+  var rest=upcoming.filter(function(g){return hero.indexOf(g)<0;});
+  if(rest.length){APP.appendChild(el('h2','','Yaklaşan ('+rest.length+')'));rest.forEach(function(g){APP.appendChild(listItem(g));});}
+  if(past.length){APP.appendChild(el('h2','','Geçmiş ('+past.length+')'));past.forEach(function(g){APP.appendChild(listItem(g));});}
+  window.scrollTo(0,0);
+}
+
+function platformBlock(g,p){
+  var P=PLAT[p];
+  var blk=el('section','block '+p+(isPlatDone(g,p)?' is-done':''));
+  var h=el('h3');h.appendChild(el('span','',P.ad));
+  if(isPlatDone(g,p))h.appendChild(el('span','badge ok','✓ Yapıldı'));
+  blk.appendChild(h);
+  var msg=el('div','msg');msg.setAttribute('role','status');
+  if(p==='youtube'){
+    blk.appendChild(el('div','step','1 · Başlık ve açıklamayı kopyala'));
+    blk.appendChild(el('div','cap',g.yt_baslik||''));
+    blk.appendChild(copyBtn('Başlığı kopyala',g.yt_baslik||'','blue'));
+    blk.appendChild(el('div','cap',g.yt_aciklama||''));
+    blk.appendChild(copyBtn('Açıklamayı kopyala',g.yt_aciklama||'','blue'));
+  }else{
+    blk.appendChild(el('div','step','1 · Açıklamayı kopyala'));
+    blk.appendChild(el('div','cap',g.ig_tiktok_aciklama||''));
+    blk.appendChild(copyBtn('Açıklamayı kopyala',g.ig_tiktok_aciklama||'',p==='instagram'?'pink':'blue'));
+  }
+  blk.appendChild(el('div','step','2 · Paylaş'));
+  var sb=shareBtn(g,'Paylaş → '+(p==='youtube'?'YouTube':P.ad)+' seç','purple',msg,false);
+  shareBtns.push(sb);blk.appendChild(sb);
+  if(p==='youtube')blk.appendChild(el('div','note','YouTube uygulamasında: + > Short > galeriden seç. iOS paylaşım menüsünde YouTube görünmeyebilir. Önce aşağıdan "Fotoğraflar\'a kaydet" yap, sonra YouTube\'da galeriden seç.'));
+  blk.appendChild(msg);
+  blk.appendChild(el('div','step','3 · Yedek yol'));
+  var msg2=el('div','msg');msg2.setAttribute('role','status');
+  var sv=shareBtn(g,isVideo(g)?'Fotoğraflar\'a kaydet (Videoyu Kaydet)':'Fotoğraflar\'a kaydet (Görüntüyü Kaydet)','ghost',msg2,true);
+  shareBtns.push(sv);blk.appendChild(sv);blk.appendChild(msg2);
+  var open=el('a','btn ghost','Uygulamayı aç ('+P.ad.split(' ')[0]+')');open.href=P.sema;
+  blk.appendChild(open);
+  blk.appendChild(el('div','step','4 · Bitirince'));
+  var done=isPlatDone(g,p);
+  var db=el('button','btn '+(done?'doneon':'green'),done?'Paylaştım ✓ (geri al)':'Paylaştım ✓');db.type='button';
+  db.setAttribute('aria-pressed',done?'true':'false');
+  db.addEventListener('click',function(){togglePlat(g,p);renderDetail(g.id,true);});
+  blk.appendChild(db);
+  return blk;
+}
+
+function renderDetail(id,keepScroll){
+  var g=findById(id);
+  if(!g){location.hash='';return;}
+  var y=window.scrollY;
+  shareBtns=[];clearThumbs();
+  var needFetch=cache.id!==g.id||cache.state==='missing'||cache.state==='error';
+  APP.textContent='';
+  var back=el('a','back','← Liste');back.href='#';APP.appendChild(back);
+  var card=el('div','card'+(isComplete(g)?' done':''));
+  if(isComplete(g))card.appendChild(el('span','pill green','Tamamlandı ✓'));
+  card.appendChild(el('div','title',g.ad));
+  card.appendChild(el('div','meta',fmtDate(g)+' · '+(g.tur==='bolum'?'Bölüm':g.tur==='teaser'?'Tanıtım':'Görsel')));
+  card.appendChild(badges(g));
+  var box=el('div','mediabox');box.id='mbox';box.style.marginTop='12px';box.dataset.id=g.id;box.dataset.state='';
+  card.appendChild(box);
+  var dl=el('a','btn ghost','Dosyayı indir');dl.id='dl';dl.download=baseName(g.medya);dl.style.display='none';dl.style.marginTop='10px';
+  card.appendChild(dl);
+  APP.appendChild(card);
+  var info=el('p','dateinfo');
+  info.appendChild(document.createTextNode('Bu gönderi için '));
+  info.appendChild(el('b','',g.platformlar.length+' platform'));
+  info.appendChild(document.createTextNode(': '+g.platformlar.map(function(p){return PLAT[p].ad;}).join(', ')+'.'));
+  APP.appendChild(info);
+  g.platformlar.forEach(function(p){APP.appendChild(platformBlock(g,p));});
+  if(needFetch)prefetch(g,repaintAll);
+  repaintAll();
+  window.scrollTo(0,keepScroll?y:0);
+}
+
+function renderSettings(){
+  resetCache();shareBtns=[];clearThumbs();
+  APP.textContent='';
+  var back=el('a','back','← Liste');back.href='#';APP.appendChild(back);
+  APP.appendChild(header('Ayarlar'));
+  var miss=DATA.filter(function(g){return !hasMedia(g);});
+  var st=el('section','card');
+  function stat(a,b){var d=el('div','stat');d.appendChild(el('span','',a));var v=el('span','',b);d.appendChild(v);st.appendChild(d);return v;}
+  stat('Gönderi',String(DATA.length));
+  stat('Medyası olan',(DATA.length-miss.length)+' / '+DATA.length);
+  var used=stat('Kullanılan alan','…');
+  var pers=stat('Kalıcı depolama','…');
+  APP.appendChild(st);
+  if(navigator.storage&&navigator.storage.estimate){
+    navigator.storage.estimate().then(function(e){used.textContent=mb(e.usage||0)+(e.quota?' / '+mb(e.quota):'');}).catch(function(){used.textContent='bilinmiyor';});
+  }else used.textContent='bilinmiyor';
+  if(navigator.storage&&navigator.storage.persisted){navigator.storage.persisted().then(function(p){pers.textContent=p?'evet':'hayır';}).catch(function(){pers.textContent='bilinmiyor';});}
+  else pers.textContent='bilinmiyor';
+
+  APP.appendChild(el('h2','','Veriyi güncelle'));
+  var p1=el('p','meta','Yeni gönderi listesi ve/veya medya dosyalarını seç. Aynı adlı kayıtların üzerine yazılır; seçmediklerin olduğu gibi kalır. Paylaştım işaretlerin korunur.');
+  APP.appendChild(importPanel('Dosya ekle / üzerine yaz',p1));
+
+  APP.appendChild(el('h2','','Takvim alarmı'));
+  var tc=el('section','card');
+  tc.appendChild(el('p','meta','Her gönderi için yayın saatinden 5 dakika önce alarm kuran takvim dosyası üretir. Bağlantılar bu uygulamanın adresine gider.'));
+  var tmsg=el('div','msg');tmsg.setAttribute('role','status');
+  var tb=el('button','btn yellow','Takvime ekle (paylaş menüsü)');tb.type='button';
+  tb.addEventListener('click',function(){
+    var f=icsFile();
+    if(canShareFiles(f)){
+      navigator.share({files:[f]}).then(function(){tmsg.className='msg';tmsg.textContent='Menü kapandı. Takvim görünmediyse "Dosyayı indir" dene.';})
+      .catch(function(e){tmsg.className='msg';tmsg.textContent=(e&&e.name==='AbortError')?'Vazgeçildi.':'Paylaşım açılamadı, "Dosyayı indir" dene.';});
+    }else{tmsg.className='msg';tmsg.textContent='Bu tarayıcıda paylaşım menüsü yok; aşağıdaki "Takvim dosyasını indir" düğmesini kullan.';}
+  });
+  tc.appendChild(tb);
+  var ta=el('a','btn ghost','Takvim dosyasını indir (.ics)');ta.download='tiny-saga-takvim.ics';ta.href='#';
+  ta.addEventListener('click',function(){
+    if(icsUrl){try{URL.revokeObjectURL(icsUrl);}catch(e){}}
+    icsUrl=URL.createObjectURL(icsFile());ta.href=icsUrl;
+  });
+  tc.appendChild(ta);tc.appendChild(tmsg);
+  APP.appendChild(tc);
+
+  APP.appendChild(el('h2','','Tehlikeli bölge'));
+  var dc=el('section','card');
+  dc.appendChild(el('p','meta','Telefondaki tüm gönderi listesini, medya dosyalarını ve Paylaştım işaretlerini siler. Geri alınamaz; tekrar kullanmak için paketi yeniden yüklemen gerekir.'));
+  var dmsg=el('div','msg');dmsg.setAttribute('role','status');
+  var del=el('button','btn danger','Tüm veriyi sil');del.type='button';
+  del.addEventListener('click',function(){
+    if(!confirm('Tüm gönderiler, medya dosyaları ve Paylaştım işaretleri bu telefondan silinsin mi? Bu işlem geri alınamaz.'))return;
+    del.disabled=true;dmsg.className='msg';dmsg.textContent='Siliniyor…';
+    idbClearAll().then(function(){
+      DATA=[];DONE={};HAVE={};resetCache();
+      history.replaceState(null,'',location.pathname+location.search);
+      route();
+    }).catch(function(e){del.disabled=false;dmsg.className='msg err';dmsg.textContent='Silinemedi: '+((e&&e.message)||e);});
+  });
+  dc.appendChild(del);dc.appendChild(dmsg);
+  APP.appendChild(dc);
+  window.scrollTo(0,0);
+}
+
+function renderImport(){
+  resetCache();shareBtns=[];clearThumbs();
+  APP.textContent='';
+  APP.appendChild(header('Veri yükle'));
+  var intro=el('div');
+  intro.appendChild(el('p','meta','Uygulama boş gelir; içerik yalnız bu telefonda saklanır. Paket klasörünü bir kez yükle:'));
+  var ol=el('ol','howto');
+  ['Paket klasörünü iPhone\'a kopyala (Dosyalar > iCloud Drive veya iPhone\'umda).',
+   'Aşağıdaki düğmeye dokun, açılan menüden dosya seçme / gözatma seçeneğini seç (Fotoğraf Arşivi değil; o dosya adlarını değiştirir).',
+   'Paket klasörüne gir, "Seç" ile klasördeki tüm dosyaları işaretle ve "Aç"a dokun.',
+   'Yükleme bitene kadar uygulamayı kapatma.'].forEach(function(t){ol.appendChild(el('li','',t));});
+  intro.appendChild(ol);
+  APP.appendChild(importPanel('Veri yükle',intro));
+  var n=el('p','note','İpucu: Uygulamayı ana ekrana ekledikten sonra yüklemeyi oradan yap. Ana ekran uygulaması ile Safari sekmesinin depolaması ayrı olabilir.');
+  APP.appendChild(n);
+}
+
+function route(){
+  var id=decodeURIComponent((location.hash||'').replace('#',''));
+  if(!DATA.length){renderImport();return;}   /* hash korunur; yuklemeden sonra Devam -> karta gider */
+  if(id==='ayarlar')renderSettings();
+  else if(id&&findById(id))renderDetail(id);
+  else renderHome();
+}
+window.addEventListener('hashchange',route);
+
+openDB().then(function(db){
+  DB=db;
+  db.onversionchange=function(){try{db.close();}catch(e){}};
+  return Promise.all([idbGet('kv','gonderiler'),idbGet('kv','done'),refreshHave()]);
+}).then(function(r){
+  DATA=Array.isArray(r[0])?r[0]:[];
+  DONE=(r[1]&&typeof r[1]==='object')?r[1]:{};
+  window.__TS={count:function(){return DATA.length;},have:function(){return Object.keys(HAVE).length;}};
+  route();
+}).catch(function(e){
+  APP.textContent='';
+  APP.appendChild(el('p','msg err','Depolama açılamadı: '+((e&&e.message)||e)+'. Özel Tarama (Private) modunda IndexedDB çalışmayabilir.'));
+});
+})();
+</script>
+</body>
+</html>
