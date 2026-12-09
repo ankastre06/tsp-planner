@@ -146,6 +146,22 @@ details ul{margin:6px 0;padding-left:18px;word-break:break-all}
 .hist{margin:8px 0 0;padding-left:20px;font-size:14px;color:var(--mute)}
 .pick:focus-visible,.seg button:focus-visible,.stepper button:focus-visible,.mv button:focus-visible,.xbtn:focus-visible,.toast button:focus-visible{outline:3px solid var(--yellow);outline-offset:2px}
 .calbar .btn:focus-visible,.toast button:focus-visible{outline-color:#101440}
+/* ---- bulut (baglanti kodu + indirme) ---- */
+.badge.cloud{background:#c9d0ff} .badge.dl{background:var(--yellow)}
+.badge[hidden]{display:none}
+.btn.small{min-height:48px;font-size:16px;font-weight:700}
+.codeform .field input{text-transform:uppercase;letter-spacing:.08em;text-align:center;font-size:22px;font-weight:800}
+.codeform .field input::placeholder{color:#6f78c4;letter-spacing:.04em}
+.codeform .field input[aria-invalid=true]{border-color:#ff8a8a}
+.choice{border-color:var(--yellow);box-shadow:0 0 0 1px #ffb62e55,0 8px 30px #0006}
+.choice .title{font-size:20px;margin-bottom:4px}
+.alt{margin-top:22px}
+.alt .meta{text-align:center;margin:0 0 6px}
+.dlbar{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:8px 8px 8px 14px;margin:0 0 12px;font-size:14px;color:var(--mute)}
+.dlbar[hidden]{display:none}
+.dlbar>span{flex:1;min-width:0}
+.dlbar .btn{width:auto;flex:none;margin:0;padding:8px 14px}
+.mediabox progress{max-width:280px}
 </style>
 </head>
 <body>
@@ -174,6 +190,15 @@ var PLAT={
 };
 var cache={id:null,file:null,objUrl:null,state:'idle',err:null};
 var thumbUrls=[];
+/* Bulut medya adresi (tek yer). Yayindan once gercek adresle degistirilir; sonunda / olmali. */
+var R2_BASE="https://tsp-media.tinysagastudio.workers.dev/";
+var CLOUD=null;         /* (kv/bulut) {kod,t}: varsa veri kaynagi buluttur; yerel paket yuklenince null olur */
+var DL={};              /* indirme durumu: {id:{state:'loading'|'error',loaded,total,err}} */
+var INFLIGHT={};        /* mkey -> Promise (kuyruk ve kart ayni indirmeyi paylasir) */
+var EXTRA={};           /* "Tum gonderileri indir" ile kuyruga eklenen id'ler */
+var PUMP={on:false,again:false,tried:{},quota:false};
+var STALL_MS=30000;     /* bu sure hic bayt gelmezse indirme kesilir */
+var LAST_HIDDEN=0;      /* uygulamanin en son arka plana gittigi an */
 
 /* ================= IndexedDB ================= */
 function openDB(){
@@ -225,6 +250,13 @@ function idbKeys(store){
     c.onsuccess=function(){var cur=c.result;if(cur){out.push(cur.key);cur.continue();}else res(out);};
     c.onerror=function(){rej(c.error);};
   });
+}
+function idbDelMany(store,keys){
+  var tx=DB.transaction(store,'readwrite');
+  var p=txDone(tx);
+  try{var os=tx.objectStore(store);keys.forEach(function(k){os.delete(k);});}
+  catch(e){try{tx.abort();}catch(_){}return Promise.reject(e);}
+  return p;
 }
 function idbClearAll(){
   var tx=DB.transaction(['kv','media'],'readwrite');var p=txDone(tx);
@@ -280,7 +312,9 @@ function badges(g){
     var d=isPlatDone(g,p);
     w.appendChild(el('span','badge '+(d?'ok':p),(d?'✓ ':'')+PLAT[p].ad));
   });
-  if(!hasMedia(g))w.appendChild(el('span','badge warn','Dosya eksik'));
+  if(cloudOn()){
+    if(!hasMedia(g)){var b=el('span','badge');b.dataset.dl=g.id;b.setAttribute('aria-live','off');paintDlBadge(b,g);w.appendChild(b);}
+  }else if(!hasMedia(g))w.appendChild(el('span','badge warn','Dosya eksik'));
   if(isMoved(g))w.appendChild(el('span','badge moved','Tarihi değişti'));
   return w;
 }
@@ -356,17 +390,298 @@ function prefetch(g,onChange){
   var myId=g.id;
   idbGet('media',mkey(g)).then(function(rec){
     if(cache.id!==myId)return;
-    if(!rec||!rec.blob){cache.state='missing';onChange();return;}
-    var type=rec.type||mimeOf(g.medya);
-    var f;
-    try{f=new File([rec.blob],baseName(g.medya),{type:type});}
-    catch(e){f=new Blob([rec.blob],{type:type});try{f.name=baseName(g.medya);}catch(_){}}
-    cache.file=f;cache.objUrl=URL.createObjectURL(f);cache.state='ready';
+    if(!rec||!rec.blob){
+      if(cloudOn()){fetchToCard(g,onChange);return;}
+      cache.state='missing';onChange();return;
+    }
+    setCacheFile(g,rec.blob,rec.type);
     onChange();
   }).catch(function(e){
     if(cache.id!==myId)return;
     cache.state='error';cache.err=e;onChange();
   });
+}
+/* File nesnesi paylasimdan ONCE hazirlanir: navigator.share dokunusta await'siz cagrilir (iOS kurali). */
+function setCacheFile(g,blob,type){
+  type=type||g.mime||mimeOf(g.medya);
+  var f;
+  try{f=new File([blob],baseName(g.medya),{type:type});}
+  catch(e){f=new Blob([blob],{type:type});try{f.name=baseName(g.medya);}catch(_){}}
+  cache.file=f;cache.objUrl=URL.createObjectURL(f);cache.state='ready';
+}
+/* kart acik, dosya telefonda yok: hemen indir (kuyruktaki ayni indirme varsa onu paylasir) */
+function fetchToCard(g,onChange){
+  var myId=g.id,t0=Date.now();
+  cache.state='downloading';onChange();
+  download(g).then(function(blob){
+    if(cache.id!==myId)return;
+    setCacheFile(g,blob);onChange();
+  },function(e){
+    if(cache.id!==myId)return;
+    /* indirme sirasinda uygulama arka plana gittiyse ve simdi on plandaysa bir kez kendiliginden yeniden dene
+       (hala arka plandaysa: on plana donunce resume() dener) */
+    if(e&&e.net&&LAST_HIDDEN>=t0&&document.visibilityState==='visible'){fetchToCard(g,onChange);return;}
+    cache.state='dlerror';cache.err=e;onChange();
+  });
+}
+
+/* ================= bulut: baglanti kodu, liste, indirme ================= */
+function cloudOn(){return !!(CLOUD&&CLOUD.kod);}
+function each(sel,fn){Array.prototype.forEach.call(document.querySelectorAll(sel),fn);}
+function uErr(m){var e=new Error(m);e.user=true;return e;}
+/* Kod: 12 karakter Crockford base32. "TS-" oneki, tire ve bosluklar yok sayilir; O->0, I/L->1. */
+function normCode(s){
+  var t=String(s||'').toUpperCase().replace(/[^0-9A-Z]/g,'');
+  if(t.length===14&&t.slice(0,2)==='TS')t=t.slice(2);
+  t=t.replace(/O/g,'0').replace(/[IL]/g,'1');
+  if(!/^[0-9A-HJKMNP-TV-Z]{12}$/.test(t))return null;
+  return t.toLowerCase();
+}
+function fmtCode(k){var u=String(k||'').toUpperCase();return 'TS-'+u.slice(0,4)+'-'+u.slice(4,8)+'-'+u.slice(8,12);}
+function cloudUrl(kod,name){return R2_BASE+kod+'/'+encodeURIComponent(name);}
+function errText(e){
+  if(!e)return '';
+  if(isQuota(e))return 'Telefonda yer kalmadı.';
+  if(e.user)return e.message;
+  if(navigator.onLine===false)return 'İnternet bağlantısı yok.';
+  if(e.name==='AbortError')return 'Bağlantı yanıt vermedi (zaman aşımı).';
+  if(e instanceof TypeError||/load failed|failed to fetch|network/i.test(String(e.message||'')))return 'Bağlantı koptu ya da sunucuya ulaşılamadı.';
+  return String(e.message||e);
+}
+/* liste (m.json) her zaman taze cekilir; kv'ye yalniz basariyla dogrulandiktan sonra yazilir */
+function fetchManifest(kod){
+  var ctl=(typeof AbortController==='function')?new AbortController():null;
+  var timer=ctl?setTimeout(function(){try{ctl.abort();}catch(_){}},20000):null;
+  var opt={cache:'no-store'};if(ctl)opt.signal=ctl.signal;
+  return fetch(cloudUrl(kod,'m.json'),opt).then(function(r){
+    clearTimeout(timer);
+    if(r.status===404||r.status===403)throw uErr('Bu bağlantı kodu bulunamadı. Harfleri kontrol edip tekrar dene.');
+    if(!r.ok)throw uErr('Sunucu şu an yanıt vermiyor ('+r.status+'). Biraz sonra tekrar dene.');
+    return r.text();
+  },function(){
+    throw uErr(navigator.onLine===false?
+      'İnternet bağlantısı yok. Bağlanınca tekrar dene.':
+      'Kod bulunamadı ya da sunucuya ulaşılamadı. Kodu ve internet bağlantını kontrol edip tekrar dene.');
+  }).then(function(t){
+    var j;
+    try{j=JSON.parse(String(t).replace(/^\uFEFF/,''));}catch(e){throw uErr('Bu kod için geçerli bir gönderi listesi bulunamadı.');}
+    try{return normalizeData(j);}catch(e){throw uErr('Gönderi listesi okunamadı: '+e.message);}
+  });
+}
+/* kodla baglan / listeyi yenile. Takvim duzenlemeleri (plan, gecmis, takvim) ve Paylastim isaretleri korunur. */
+function connectCloud(kod){
+  var oldIds={},oldMedia={};BASE.forEach(function(b){oldIds[b.id]=1;oldMedia[b.id]=b.medya;});
+  return fetchManifest(kod).then(function(arr){
+    var c={kod:kod,t:Date.now()};
+    return idbPutMany('kv',{gonderiler:arr,bulut:c}).then(function(){
+      BASE=arr;CLOUD=c;EXTRA={};PUMP.quota=false;
+      Object.keys(DL).forEach(function(id){if(DL[id].state!=='loading')delete DL[id];});
+      applyPlan();
+      requestPersist();
+      var yeni=0,degisen=0,ids={};
+      arr.forEach(function(g){ids[g.id]=1;if(!oldIds[g.id])yeni++;else if(oldMedia[g.id]!==g.medya)degisen++;});
+      var giden=Object.keys(oldIds).filter(function(id){return !ids[id];}).length;
+      return {sayi:arr.length,yeni:yeni,giden:giden,degisen:degisen};
+    });
+  });
+}
+function dlPct(id){
+  var d=DL[id];if(!d||d.state!=='loading')return '';
+  if(!d.total)return mb(d.loaded);
+  return '%'+Math.min(99,Math.floor(d.loaded*100/d.total));
+}
+/* Tek indirme yoneticisi: ayni dosya iki kez indirilmez. Blob, paket icerik aktarmasiyla ayni kayit bicimiyle yazilir. */
+function download(g){
+  var k=mkey(g);
+  if(INFLIGHT[k])return INFLIGHT[k];
+  if(!cloudOn())return Promise.reject(uErr('Bulut bağlantısı yok.'));
+  var kod=CLOUD.kod,total=+g.boyut||0,last=0;
+  DL[g.id]={state:'loading',loaded:0,total:total,err:null};dlUi(g.id);
+  /* bekci: STALL_MS boyunca hic bayt gelmezse indirmeyi kes (iOS arka plandan donuste askida kalan fetch) */
+  var ctl=(typeof AbortController==='function')?new AbortController():null,stalled=false,timer=null;
+  function arm(){if(!ctl)return;clearTimeout(timer);timer=setTimeout(function(){stalled=true;try{ctl.abort();}catch(_){}},STALL_MS);}
+  function disarm(){clearTimeout(timer);}
+  function tick(n){
+    var d=DL[g.id];if(!d)return;d.loaded=n;
+    var now=Date.now();if(now-last>200){last=now;dlUi(g.id);}
+  }
+  arm();
+  var p=fetch(cloudUrl(kod,g.medya),ctl?{signal:ctl.signal}:undefined).then(function(r){
+    arm();
+    if(r.status===404||r.status===403)throw uErr('Dosya bulutta bulunamadı ('+r.status+'). "Takvimi buluttan yenile" dene.');
+    if(!r.ok)throw uErr('Sunucu hatası ('+r.status+').');
+    if(!total){var cl=+r.headers.get('content-length');if(cl>0){total=cl;if(DL[g.id])DL[g.id].total=cl;}}
+    if(!r.body||!r.body.getReader){disarm();return r.blob();}   /* akis yoksa ilerleme/bekci yok */
+    /* akisla oku (ilerleme icin); bellek tepe noktasini dusurmek icin parcalari 8 MB'lik Blob'lara topla */
+    var rd=r.body.getReader(),chunks=[],cb=0,got=0,parca=[];
+    function step(){
+      return rd.read().then(function(x){
+        if(x.done){if(chunks.length)parca.push(new Blob(chunks));chunks=[];return new Blob(parca);}
+        chunks.push(x.value);cb+=x.value.byteLength;got+=x.value.byteLength;tick(got);arm();
+        if(cb>=8388608){parca.push(new Blob(chunks));chunks=[];cb=0;}
+        return step();
+      });
+    }
+    return step();
+  }).then(function(blob){
+    disarm();
+    if(total&&blob.size!==total)throw uErr('Dosya eksik indi ('+mb(blob.size)+' / '+mb(total)+'). Tekrar dene.');
+    if(!cloudOn()||CLOUD.kod!==kod)throw uErr('Bulut bağlantısı değişti.');
+    var type=g.mime||mimeOf(g.medya);
+    if(blob.type!==type)blob=new Blob([blob],{type:type});
+    return idbPut('media',k,{name:baseName(g.medya),type:type,size:blob.size,blob:blob,t:Date.now()}).then(function(){return blob;});
+  }).then(function(blob){
+    HAVE[k]=true;delete DL[g.id];delete INFLIGHT[k];dlUi(g.id);
+    return blob;
+  },function(e){
+    disarm();
+    if(stalled){e=uErr('Bağlantı yanıt vermiyor (indirme durdu).');e.net=true;}
+    else if(!e)e=new Error('Bilinmeyen hata');
+    /* ag kaynakli hata: uygulama on plana donunce kart kendiliginden yeniden dener */
+    if(!e.user&&!isQuota(e)){try{e.net=true;}catch(_){}}
+    delete INFLIGHT[k];
+    DL[g.id]={state:'error',loaded:0,total:total,err:e};dlUi(g.id);
+    throw e;
+  });
+  INFLIGHT[k]=p;
+  return p;
+}
+/* arka plan kuyrugu: bugun, yarin, (bugun yoksa) siradaki, tarihi gecmis ama tamamlanmamis; + "tumunu indir" */
+function targets(){
+  if(!cloudOn())return [];
+  var today=todayStr(),tom=addDays(today,1),out=[],seen={};
+  function add(g){if(g&&!seen[g.id]&&!hasMedia(g)){seen[g.id]=1;out.push(g);}}
+  DATA.forEach(function(g){if(g.tarih===today)add(g);});
+  DATA.forEach(function(g){if(g.tarih===tom)add(g);});
+  if(!DATA.some(function(g){return g.tarih===today;}))add(DATA.filter(function(g){return g.tarih>today;})[0]);
+  DATA.filter(function(g){return g.tarih<today&&!isComplete(g);}).reverse().forEach(add);
+  DATA.forEach(function(g){if(EXTRA[g.id]&&!isEvictable(g,today))add(g);});
+  return out;
+}
+function isTarget(g){return targets().some(function(x){return x.id===g.id;});}
+/* paylasimi tamamlanmis ve tarihi en az 2 gun gecmis: medyasi silinebilir (kart acilirsa yeniden iner) */
+function isEvictable(g,today){return isComplete(g)&&g.tarih<=addDays(today||todayStr(),-2);}
+function evict(){
+  if(!cloudOn())return Promise.resolve(0);
+  var today=todayStr(),keep={};
+  DATA.forEach(function(g){if(!isEvictable(g,today))keep[mkey(g)]=1;});
+  if(cache.id){var cg=findById(cache.id);if(cg)keep[mkey(cg)]=1;}
+  Object.keys(INFLIGHT).forEach(function(k){keep[k]=1;});
+  return idbKeys('media').then(function(keys){
+    var del=keys.filter(function(k){return !keep[k];});   /* listede olmayan eski dosyalar da gider */
+    if(!del.length)return 0;
+    return idbDelMany('media',del).then(function(){del.forEach(function(k){delete HAVE[k];});return del.length;});
+  });
+}
+function startPump(){
+  if(!DB||!cloudOn())return;
+  if(PUMP.on){PUMP.again=true;return;}
+  PUMP.on=true;PUMP.tried={};PUMP.quota=false;
+  function step(){
+    if(!cloudOn()){PUMP.on=false;return;}
+    var next=targets().filter(function(g){return !PUMP.tried[g.id];})[0];
+    if(!next){
+      PUMP.on=false;paintDlBar();
+      if(PUMP.again){PUMP.again=false;startPump();}
+      return;
+    }
+    PUMP.tried[next.id]=true;
+    download(next).then(step,function(e){
+      if(isQuota(e)){PUMP.on=false;PUMP.again=false;PUMP.quota=true;paintDlBar();return;}
+      step();
+    });
+  }
+  evict().catch(function(){return 0;}).then(function(n){if(n)refreshBadges();step();});
+}
+function retryAll(){
+  Object.keys(DL).forEach(function(id){if(DL[id].state==='error')delete DL[id];});
+  PUMP.quota=false;refreshBadges();
+  if(cache.id&&cache.state==='dlerror'){var g=findById(cache.id);if(g){prefetch(g,repaintAll);repaintAll();}}
+  startPump();
+}
+function refreshBadges(){each('[data-dl]',function(n){paintDlBadge(n,findById(n.dataset.dl));});paintDlBar();}
+function paintDlBadge(n,g){
+  if(!g||hasMedia(g)){n.hidden=true;return;}
+  var d=DL[g.id];n.hidden=false;
+  if(d&&d.state==='loading'){n.className='badge dl';n.textContent='İndiriliyor '+dlPct(g.id);}
+  else if(d&&d.state==='error'){n.className='badge warn';n.textContent='İndirilemedi';}
+  else if(isTarget(g)){n.className='badge cloud';n.textContent='Sırada';}
+  else{n.className='badge cloud';n.textContent='Bulutta';}
+}
+/* ilerleme yalniz ilgili metin dugumlerine yazilir (aria-live=off), ekran yeniden cizilmez */
+function dlUi(id){
+  var g=findById(id);
+  each('[data-dlt="'+id+'"]',function(n){n.textContent=(n.dataset.pre||'')+dlPct(id);});
+  each('[data-dlp="'+id+'"]',function(n){var d=DL[id];if(d&&d.total){n.max=d.total;n.value=d.loaded;}else n.removeAttribute('value');});
+  each('[data-dl="'+id+'"]',function(n){paintDlBadge(n,g);});
+  if(g&&hasMedia(g))each('.thumb[data-id="'+id+'"]',function(t){if(!t.style.backgroundImage)loadThumb(t);});
+  paintDlBar();
+}
+function paintDlBar(){
+  var bar=document.getElementById('dlbar');if(!bar)return;
+  var ids=Object.keys(DL);
+  var act=ids.filter(function(id){return DL[id].state==='loading';});
+  var err=ids.filter(function(id){return DL[id].state==='error';});
+  var mode=!cloudOn()?'':PUMP.quota?'quota':act.length?'act':err.length?'err':'';
+  bar.hidden=!mode;
+  if(bar.dataset.mode!==mode){
+    bar.dataset.mode=mode;bar.textContent='';
+    var t=el('span');t.id='dlbart';bar.appendChild(t);
+    if(mode==='act')t.setAttribute('aria-live','off');
+    else if(mode){t.setAttribute('role','status');bar.appendChild(btn('Tekrar dene','ghost small',retryAll));}
+  }
+  var tx=document.getElementById('dlbart');if(!tx)return;
+  if(mode==='act'){
+    var g=findById(act[0]);
+    var q=targets().filter(function(x){return !DL[x.id];}).length;
+    tx.textContent='⬇ İndiriliyor: '+(g?g.ad:'')+' '+dlPct(act[0])+(q?' · '+q+' sırada':'');
+  }else if(mode==='quota'){
+    tx.textContent='Telefonda yer kalmadı; indirme durdu. Yer açıp tekrar dene.';
+  }else if(mode==='err'){
+    tx.textContent=err.length+' dosya indirilemedi. '+errText(DL[err[0]].err);
+  }
+}
+function cacheStats(){
+  var n=0,bytes=0,unk=[];
+  DATA.forEach(function(g){if(hasMedia(g)){n++;if(+g.boyut)bytes+=+g.boyut;else unk.push(mkey(g));}});
+  if(!unk.length)return Promise.resolve({n:n,bytes:bytes});
+  return Promise.all(unk.map(function(k){return idbGet('media',k).then(function(r){return (r&&r.size)||0;},function(){return 0;});}))
+    .then(function(a){a.forEach(function(s){bytes+=s;});return {n:n,bytes:bytes};});
+}
+/* kod giris formu (ilk ekran ve Ayarlar) */
+function codeForm(submitLabel,onOk){
+  var f=document.createElement('form');f.className='codeform';f.noValidate=true;
+  var lab=el('label','field');lab.appendChild(el('span','','Bağlantı kodu'));
+  var inp=document.createElement('input');inp.type='text';inp.name='kod';inp.autocomplete='off';
+  inp.setAttribute('autocapitalize','characters');inp.setAttribute('autocorrect','off');inp.spellcheck=false;
+  inp.setAttribute('enterkeyhint','go');inp.maxLength=24;inp.placeholder='TS-XXXX-XXXX-XXXX';
+  var mid='cm'+Date.now();inp.setAttribute('aria-describedby',mid);
+  lab.appendChild(inp);f.appendChild(lab);
+  var b=el('button','btn yellow',submitLabel);b.type='submit';f.appendChild(b);
+  var m=el('div','msg');m.id=mid;m.setAttribute('role','status');f.appendChild(m);
+  var busy=false;
+  inp.addEventListener('input',function(){inp.removeAttribute('aria-invalid');});
+  f.addEventListener('submit',function(e){
+    e.preventDefault();if(busy)return;
+    var kod=normCode(inp.value);
+    if(!kod){
+      inp.setAttribute('aria-invalid','true');m.className='msg err';
+      m.textContent='Kod 12 harf/rakamdan oluşur (baştaki TS- ve tireler hariç). Biçim: TS-XXXX-XXXX-XXXX';
+      inp.focus();return;
+    }
+    busy=true;b.disabled=true;b.textContent='';b.appendChild(el('span','spin'));b.appendChild(document.createTextNode(' Bağlanılıyor…'));
+    m.className='msg';m.textContent='';
+    connectCloud(kod).then(function(r){
+      m.className='msg ok';m.textContent='Bağlandı: '+r.sayi+' gönderi.';
+      busy=false;b.disabled=false;b.textContent=submitLabel;
+      onOk(r);
+    },function(e){
+      inp.setAttribute('aria-invalid','true');
+      m.className='msg err';m.textContent=e.user?e.message:'Kaydedilemedi: '+errText(e);
+      busy=false;b.disabled=false;b.textContent=submitLabel;
+    });
+  });
+  return {form:f,input:inp,msg:m};
 }
 
 /* ================= paylas ================= */
@@ -395,13 +710,19 @@ function shareBtn(g,label,cls,msgEl,asSave){
   function paint(){
     b.textContent='';
     if(cache.state==='loading'){b.disabled=true;b.appendChild(el('span','spin'));b.appendChild(document.createTextNode(' Hazırlanıyor…'));}
+    else if(cache.state==='downloading'){
+      b.disabled=true;b.appendChild(el('span','spin'));
+      var s=el('span','',' Hazırlanıyor… '+dlPct(g.id));s.dataset.dlt=g.id;s.dataset.pre=' Hazırlanıyor… ';s.setAttribute('aria-live','off');
+      b.appendChild(s);
+    }
+    else if(cache.state==='dlerror'){b.disabled=false;b.textContent='İndirilemedi, tekrar dene';}
     else if(cache.state==='error'){b.disabled=false;b.textContent='Dosya okunamadı, tekrar dene';}
     else if(cache.state==='missing'){b.disabled=true;b.textContent='Önce dosyayı seç (yukarıda)';}
     else{b.disabled=false;b.textContent=label;}
   }
   paint();b._paint=paint;
   b.addEventListener('click',function(){
-    if(cache.state==='error'){prefetch(g,repaintAll);repaintAll();return;}
+    if(cache.state==='error'||cache.state==='dlerror'){prefetch(g,repaintAll);repaintAll();return;}
     doShare(msgEl,asSave);
   });
   return b;
@@ -439,6 +760,19 @@ function paintMediaBox(box){
       });
     }));
     w.appendChild(m);box.appendChild(w);
+  }else if(cache.state==='downloading'){
+    var dw=el('div','ph');
+    var dt=el('p','','İndiriliyor '+dlPct(g.id));dt.dataset.dlt=g.id;dt.dataset.pre='İndiriliyor ';dt.setAttribute('aria-live','off');
+    var pr=document.createElement('progress');pr.dataset.dlp=g.id;pr.setAttribute('aria-label','İndirme ilerlemesi');
+    var d0=DL[g.id];if(d0&&d0.total){pr.max=d0.total;pr.value=d0.loaded;}
+    dw.appendChild(dt);dw.appendChild(pr);
+    dw.appendChild(el('p','meta',(isVideo(g)?'Video':'Görsel')+(+g.boyut?' · '+mb(+g.boyut):'')+' · bittiğinde paylaşım açılır'));
+    box.appendChild(dw);
+  }else if(cache.state==='dlerror'){
+    var ew=el('div','ph');
+    var em=el('p','msg err','İndirilemedi: '+errText(cache.err));em.setAttribute('role','status');ew.appendChild(em);
+    ew.appendChild(btn('Tekrar dene','yellow',function(){prefetch(g,repaintAll);repaintAll();}));
+    box.appendChild(ew);
   }else if(cache.state==='error'){
     box.appendChild(el('div','ph','Dosya okunamadı: '+((cache.err&&cache.err.message)||cache.err)));
   }else{
@@ -500,8 +834,11 @@ function importFiles(files,ui){
     var jf=jsons.filter(function(f){return /gonderiler/i.test(f.name);})[0]||jsons[0];
     step=readText(jf).then(function(t){
       var arr=normalizeData(JSON.parse(t.replace(/^\uFEFF/,'')));
-      /* yalniz paket kayitlari yazilir; takvim duzenlemeleri (kv/plan) korunur ve yeniden uygulanir */
-      return idbPut('kv','gonderiler',arr).then(function(){BASE=arr;applyPlan();report.json=true;});
+      /* yalniz paket kayitlari yazilir; takvim duzenlemeleri (kv/plan) korunur ve yeniden uygulanir.
+         Yerel liste yuklenince kaynak yerel olur: bulut baglantisi kapanir (otomatik indirme/silme yok). */
+      return idbPutMany('kv',{gonderiler:arr,bulut:null}).then(function(){
+        BASE=arr;CLOUD=null;EXTRA={};DL={};applyPlan();report.json=true;
+      });
     }).catch(function(e){throw new Error('Gönderi listesi okunamadı ('+jf.name+'): '+((e&&e.message)||e));});
   }
   return step.then(function(){
@@ -1000,13 +1337,15 @@ function renderHome(keep){
     es.forEach(function(e){if(e.isIntersecting){thumbObs.unobserve(e.target);loadThumb(e.target);}});
   },{rootMargin:'300px'}):null;
   APP.textContent='';
-  var miss=DATA.filter(function(g){return !hasMedia(g);}).length;
+  /* bulut modunda eksik dosya normaldir (gerektikce iner): "dosya eksik" uyarisi yalniz yerel modda */
+  var miss=cloudOn()?0:DATA.filter(function(g){return !hasMedia(g);}).length;
   APP.appendChild(header(DATA.length+' gönderi · '+DATA.filter(isComplete).length+' tamamlandı'+(miss?' · '+miss+' dosya eksik':'')));
   var cb=calBanner();if(cb)APP.appendChild(cb);
   var tl=el('div','tools');
   var so=el('a','btn ghost','↕ Sırayı düzenle');so.href='#sira';tl.appendChild(so);
   if(HIST.length)tl.appendChild(btn('↶ Geri al','ghost',function(){undoLast();}));
   APP.appendChild(tl);
+  if(cloudOn()){var bar=el('div','dlbar');bar.id='dlbar';bar.hidden=true;APP.appendChild(bar);paintDlBar();}
   if(miss){
     var n=el('a','item');n.href='#ayarlar';
     n.appendChild(el('div','note',miss+' gönderinin dosyası eksik. Ayarlar > "Veriyi güncelle" ile eksikleri seç →'));
@@ -1113,7 +1452,7 @@ function renderSettings(){
   var st=el('section','card');
   function stat(a,b){var d=el('div','stat');d.appendChild(el('span','',a));var v=el('span','',b);d.appendChild(v);st.appendChild(d);return v;}
   stat('Gönderi',String(DATA.length));
-  stat('Medyası olan',(DATA.length-miss.length)+' / '+DATA.length);
+  stat(cloudOn()?'Telefondaki dosya':'Medyası olan',(DATA.length-miss.length)+' / '+DATA.length);
   var used=stat('Kullanılan alan','…');
   var pers=stat('Kalıcı depolama','…');
   APP.appendChild(st);
@@ -1123,8 +1462,42 @@ function renderSettings(){
   if(navigator.storage&&navigator.storage.persisted){navigator.storage.persisted().then(function(p){pers.textContent=p?'evet':'hayır';}).catch(function(){pers.textContent='bilinmiyor';});}
   else pers.textContent='bilinmiyor';
 
+  APP.appendChild(el('h2','','Bulut bağlantısı'));
+  var bc=el('section','card');
+  function bstat(a,b){var d=el('div','stat');d.appendChild(el('span','',a));var v=el('span','',b);d.appendChild(v);bc.appendChild(d);return v;}
+  if(cloudOn()){
+    bstat('Bağlantı kodu',fmtCode(CLOUD.kod));
+    bstat('Liste alındı',new Date(CLOUD.t).toLocaleString('tr-TR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}));
+    var cs=bstat('Önbellek boyutu','…');
+    cacheStats().then(function(s){cs.textContent=s.n+' dosya · '+mb(s.bytes);}).catch(function(){cs.textContent='bilinmiyor';});
+    var bar=el('div','dlbar');bar.id='dlbar';bar.hidden=true;bc.appendChild(bar);
+    var rmsg=el('div','msg');rmsg.setAttribute('role','status');
+    var rb2=btn('Takvimi buluttan yenile','yellow',function(){
+      rb2.disabled=true;rmsg.className='msg';rmsg.textContent='Liste alınıyor…';
+      connectCloud(CLOUD.kod).then(function(r){
+        rb2.disabled=false;
+        var ozet=[r.sayi+' gönderi'];
+        if(r.yeni)ozet.push(r.yeni+' yeni');if(r.giden)ozet.push(r.giden+' kaldırıldı');if(r.degisen)ozet.push(r.degisen+' dosyası değişti');
+        toast('Takvim yenilendi: '+ozet.join(', ')+'. Düzenlemelerin korundu.',false);
+        renderSettings();startPump();
+      },function(e){rb2.disabled=false;rmsg.className='msg err';rmsg.textContent=errText(e);});
+    });
+    bc.appendChild(rb2);bc.appendChild(rmsg);
+    bc.appendChild(btn('Tüm gönderileri şimdi indir','ghost',function(ev){downloadAllSheet(ev.currentTarget);}));
+    bc.appendChild(btn('Kodu değiştir','ghost',function(ev){codeSheet(ev.currentTarget);}));
+    bc.appendChild(el('p','meta','Dosyalar gerektikçe iner: bugünün, yarının ve paylaşımı bitmemiş gönderilerin dosyaları. Paylaşımı tamamlanan ve tarihi 2 gün geçen gönderilerin dosyaları yer açmak için silinir; kartı açınca yeniden iner.'));
+  }else{
+    bstat('Bağlantı kodu','yok');
+    bc.appendChild(el('p','meta','Şu an dosyalar bu telefona elle yüklenen paketten geliyor. Bağlantı kodu girersen liste ve dosyalar internetten kendiliğinden gelir.'));
+    bc.appendChild(btn('Bağlantı kodu gir','yellow',function(ev){codeSheet(ev.currentTarget);}));
+  }
+  APP.appendChild(bc);
+  paintDlBar();
+
   APP.appendChild(el('h2','','Veriyi güncelle'));
-  var p1=el('p','meta','Yeni gönderi listesi ve/veya medya dosyalarını seç. Aynı adlı kayıtların üzerine yazılır; seçmediklerin olduğu gibi kalır. Paylaştım işaretlerin korunur.');
+  var p1=el('p','meta',cloudOn()?
+    'Bulut yerine elle yükleme: gonderiler.json ve medya dosyalarını seç. Liste dosyası seçersen bulut bağlantısı kapanır. Paylaştım işaretlerin ve takvim düzenlemelerin korunur.':
+    'Yeni gönderi listesi ve/veya medya dosyalarını seç. Aynı adlı kayıtların üzerine yazılır; seçmediklerin olduğu gibi kalır. Paylaştım işaretlerin korunur.');
   APP.appendChild(importPanel('Dosya ekle / üzerine yaz',p1));
 
   APP.appendChild(el('h2','','Takvim düzenleme'));
@@ -1169,6 +1542,7 @@ function renderSettings(){
     del.disabled=true;dmsg.className='msg';dmsg.textContent='Siliniyor…';
     idbClearAll().then(function(){
       DATA=[];BASE=[];PLAN={};HIST=[];CAL={kirli:false,seq:1};DONE={};HAVE={};resetCache();
+      CLOUD=null;DL={};EXTRA={};
       history.replaceState(null,'',location.pathname+location.search);
       route();
     }).catch(function(e){del.disabled=false;dmsg.className='msg err';dmsg.textContent='Silinemedi: '+((e&&e.message)||e);});
@@ -1178,21 +1552,79 @@ function renderSettings(){
   window.scrollTo(0,0);
 }
 
+/* kod gir / degistir (Ayarlar) */
+function codeSheet(opener){
+  var s=openSheet(cloudOn()?'Kodu değiştir':'Bağlantı kodu gir',opener);
+  s.body.appendChild(el('p','meta',cloudOn()?
+    'Yeni kodu gir. Gönderi listesi yeni koddan alınır; takvim düzenlemelerin ve Paylaştım işaretlerin korunur. Eski dosyalar telefondan silinir, gerekenler yeniden iner.':
+    'Kodu girince gönderi listesi buluttan alınır; takvim düzenlemelerin ve Paylaştım işaretlerin korunur. Elle yüklenen dosyalar telefondan silinir, gerekenler buluttan iner.'));
+  var cf=codeForm('Bağlan',function(r){
+    closeSheet();toast('Bağlandı: '+r.sayi+' gönderi.',false);route(true);startPump();
+  });
+  s.body.appendChild(cf.form);
+  s.body.appendChild(btn('İptal','ghost',closeSheet));
+}
+/* tumunu indir: Wi-Fi uyarisi (native confirm yerine sayfa ici onay) */
+function downloadAllSheet(opener){
+  var today=todayStr();
+  var list=DATA.filter(function(g){return !hasMedia(g)&&!isEvictable(g,today);});
+  var total=list.reduce(function(sum,g){return sum+(+g.boyut||0);},0);
+  var s=openSheet('Tüm gönderileri indir',opener);
+  if(!list.length){
+    s.body.appendChild(el('p','meta','Gereken tüm dosyalar zaten telefonda.'));
+    s.body.appendChild(btn('Tamam','ghost',closeSheet));
+    return;
+  }
+  s.body.appendChild(el('p','meta',list.length+' dosya, yaklaşık '+mb(total)+' indirilecek.'));
+  s.body.appendChild(el('p','note','Wi-Fi\'ye bağlı olduğundan emin ol: mobil veride bu boyut, internet paketini hızla bitirir. İndirirken uygulamayı açık tut; arka plana alınırsa yarım kalan dosya, uygulamaya dönünce baştan iner.'));
+  var qm=el('div','msg');qm.setAttribute('role','status');s.body.appendChild(qm);
+  if(navigator.storage&&navigator.storage.estimate){
+    navigator.storage.estimate().then(function(e){
+      var free=(e.quota||0)-(e.usage||0);
+      if(e.quota&&free<total*1.1){qm.className='msg err';qm.textContent='Uyarı: bu uygulamaya ayrılan alan yetmeyebilir (boş: '+mb(Math.max(0,free))+').';}
+    }).catch(function(){});
+  }
+  s.body.appendChild(btn('Wi-Fi\'deyim, indirmeyi başlat','green',function(){
+    list.forEach(function(g){EXTRA[g.id]=1;});
+    closeSheet();toast(list.length+' dosya sıraya alındı.',false);
+    refreshBadges();startPump();
+  }));
+  s.body.appendChild(btn('Vazgeç','ghost',closeSheet));
+}
+
+/* ilk acilis: once baglanti kodu (onerilen), altta kucuk "Dosyalardan yukle" */
 function renderImport(){
   resetCache();shareBtns=[];clearThumbs();
   APP.textContent='';
-  APP.appendChild(header('Veri yükle'));
+  APP.appendChild(header('Başlangıç'));
+  var c=el('section','card choice');
+  c.appendChild(el('span','pill','Önerilen'));
+  var t=el('div','title','Bağlantı kodu gir');t.setAttribute('role','heading');t.setAttribute('aria-level','2');c.appendChild(t);
+  c.appendChild(el('p','meta','Sana verilen kısa kodu bir kez gir. Gönderi listesi hemen gelir; dosyalar internetten kendiliğinden iner (bugünün ve yakın gönderilerin dosyaları).'));
+  var cf=codeForm('Bağlan',function(){route();startPump();});
+  c.appendChild(cf.form);
+  APP.appendChild(c);
+
+  var alt=el('section','alt');
+  alt.appendChild(el('p','meta','ya da'));
+  var box=el('div');box.id='yerel';box.hidden=true;
+  var tg=el('button','btn ghost small','Dosyalardan yükle');tg.type='button';
+  tg.setAttribute('aria-expanded','false');tg.setAttribute('aria-controls','yerel');
+  tg.addEventListener('click',function(){
+    var open=box.hidden;box.hidden=!open;tg.setAttribute('aria-expanded',open?'true':'false');
+  });
   var intro=el('div');
   intro.appendChild(el('p','meta','Uygulama boş gelir; içerik yalnız bu telefonda saklanır. Paket klasörünü bir kez yükle:'));
   var ol=el('ol','howto');
   ['Paket klasörünü iPhone\'a kopyala (Dosyalar > iCloud Drive veya iPhone\'umda).',
    'Aşağıdaki düğmeye dokun, açılan menüden dosya seçme / gözatma seçeneğini seç (Fotoğraf Arşivi değil; o dosya adlarını değiştirir).',
    'Paket klasörüne gir, "Seç" ile klasördeki tüm dosyaları işaretle ve "Aç"a dokun.',
-   'Yükleme bitene kadar uygulamayı kapatma.'].forEach(function(t){ol.appendChild(el('li','',t));});
+   'Yükleme bitene kadar uygulamayı kapatma.'].forEach(function(x){ol.appendChild(el('li','',x));});
   intro.appendChild(ol);
-  APP.appendChild(importPanel('Veri yükle',intro));
-  var n=el('p','note','İpucu: Uygulamayı ana ekrana ekledikten sonra yüklemeyi oradan yap. Ana ekran uygulaması ile Safari sekmesinin depolaması ayrı olabilir.');
-  APP.appendChild(n);
+  box.appendChild(importPanel('Veri yükle',intro));
+  box.appendChild(el('p','note','İpucu: Uygulamayı ana ekrana ekledikten sonra yüklemeyi oradan yap. Ana ekran uygulaması ile Safari sekmesinin depolaması ayrı olabilir.'));
+  alt.appendChild(tg);alt.appendChild(box);
+  APP.appendChild(alt);
 }
 
 /* keep=true: ayni ekrani kaydirma konumunu koruyarak yeniden ciz */
@@ -1207,21 +1639,38 @@ function route(keep){
   else renderHome(keep);
 }
 window.addEventListener('hashchange',function(){route();});
+/* on plana gelince / baglanti donunce: acik kart indirilemediyse yeniden dene, kuyrugu yeniden baslat
+   (iOS arka planda fetch'i keser) */
+function resume(){
+  if(!DB||!cloudOn())return;
+  if(cache.id&&cache.state==='dlerror'){var g=findById(cache.id);if(g){prefetch(g,repaintAll);repaintAll();}}
+  startPump();
+}
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='visible')resume();else LAST_HIDDEN=Date.now();
+});
+window.addEventListener('online',resume);
+window.addEventListener('pageshow',function(e){if(e.persisted)resume();});
 
 openDB().then(function(db){
   DB=db;
   db.onversionchange=function(){try{db.close();}catch(e){}};
-  return Promise.all([idbGet('kv','gonderiler'),idbGet('kv','done'),refreshHave(),idbGet('kv','plan'),idbGet('kv','gecmis'),idbGet('kv','takvim')]);
+  return Promise.all([idbGet('kv','gonderiler'),idbGet('kv','done'),refreshHave(),idbGet('kv','plan'),idbGet('kv','gecmis'),idbGet('kv','takvim'),idbGet('kv','bulut')]);
 }).then(function(r){
   BASE=Array.isArray(r[0])?r[0]:[];
   DONE=(r[1]&&typeof r[1]==='object')?r[1]:{};
   PLAN=(r[3]&&typeof r[3]==='object')?r[3]:{};
   HIST=Array.isArray(r[4])?r[4]:[];
   CAL=(r[5]&&typeof r[5]==='object')?{kirli:!!r[5].kirli,seq:Math.max(1,r[5].seq|0)}:{kirli:false,seq:1};
+  CLOUD=(r[6]&&typeof r[6]==='object'&&r[6].kod)?r[6]:null;
   applyPlan();
   window.__TS={count:function(){return DATA.length;},have:function(){return Object.keys(HAVE).length;},
-    ics:function(){return buildIcs();},state:function(){return {plan:PLAN,hist:HIST.length,cal:CAL};}};
-  route();
+    ics:function(){return buildIcs();},state:function(){return {plan:PLAN,hist:HIST.length,cal:CAL};},
+    cloud:function(){return cloudOn();},pump:function(){return PUMP.on;},
+    card:function(){return {id:cache.id,state:cache.state,size:cache.file?cache.file.size:0};},
+    dl:function(){var o={};Object.keys(DL).forEach(function(k){o[k]={state:DL[k].state,loaded:DL[k].loaded,total:DL[k].total};});return o;}};
+  /* ilk cizimden once eski dosyalari temizle: rozetler dogru cizilsin */
+  return evict().catch(function(){return 0;}).then(function(){route();startPump();});
 }).catch(function(e){
   APP.textContent='';
   APP.appendChild(el('p','msg err','Depolama açılamadı: '+((e&&e.message)||e)+'. Özel Tarama (Private) modunda IndexedDB çalışmayabilir.'));
