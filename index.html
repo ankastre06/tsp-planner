@@ -199,6 +199,7 @@ var EXTRA={};           /* "Tum gonderileri indir" ile kuyruga eklenen id'ler */
 var PUMP={on:false,again:false,tried:{},quota:false};
 var STALL_MS=30000;     /* bu sure hic bayt gelmezse indirme kesilir */
 var LAST_HIDDEN=0;      /* uygulamanin en son arka plana gittigi an */
+var NOT_YET_MSG='Bu dosya henüz buluta yüklenmedi. Yüklenince kendiliğinden inecek.';  /* indirmede 404 */
 
 /* ================= IndexedDB ================= */
 function openDB(){
@@ -508,7 +509,8 @@ function download(g){
   arm();
   var p=fetch(cloudUrl(kod,g.medya),ctl?{signal:ctl.signal}:undefined).then(function(r){
     arm();
-    if(r.status===404||r.status===403)throw uErr('Dosya bulutta bulunamadı ('+r.status+'). "Takvimi buluttan yenile" dene.');
+    /* 404: dosya henuz buluta yuklenmedi. resume() (on plana gelince / baglanti donunce) acik karti ve kuyrugu yeniden dener */
+    if(r.status===404){var ny=uErr(NOT_YET_MSG);ny.notYet=true;throw ny;}
     if(!r.ok)throw uErr('Sunucu hatası ('+r.status+').');
     if(!total){var cl=+r.headers.get('content-length');if(cl>0){total=cl;if(DL[g.id])DL[g.id].total=cl;}}
     if(!r.body||!r.body.getReader){disarm();return r.blob();}   /* akis yoksa ilerleme/bekci yok */
@@ -604,6 +606,7 @@ function paintDlBadge(n,g){
   if(!g||hasMedia(g)){n.hidden=true;return;}
   var d=DL[g.id];n.hidden=false;
   if(d&&d.state==='loading'){n.className='badge dl';n.textContent='İndiriliyor '+dlPct(g.id);}
+  else if(d&&d.state==='error'&&d.err&&d.err.notYet){n.className='badge cloud';n.textContent='Henüz yüklenmedi';}
   else if(d&&d.state==='error'){n.className='badge warn';n.textContent='İndirilemedi';}
   else if(isTarget(g)){n.className='badge cloud';n.textContent='Sırada';}
   else{n.className='badge cloud';n.textContent='Bulutta';}
@@ -638,7 +641,9 @@ function paintDlBar(){
   }else if(mode==='quota'){
     tx.textContent='Telefonda yer kalmadı; indirme durdu. Yer açıp tekrar dene.';
   }else if(mode==='err'){
-    tx.textContent=err.length+' dosya indirilemedi. '+errText(DL[err[0]].err);
+    var nyN=err.filter(function(id){var e=DL[id].err;return !!(e&&e.notYet);}).length;
+    if(nyN===err.length)tx.textContent=(nyN===1?'Bu dosya':nyN+' dosya')+' henüz buluta yüklenmedi. Yüklenince kendiliğinden inecek.';
+    else tx.textContent=(err.length-nyN)+' dosya indirilemedi. '+errText(DL[err.filter(function(id){var e=DL[id].err;return !(e&&e.notYet);})[0]].err);
   }
 }
 function cacheStats(){
@@ -715,7 +720,7 @@ function shareBtn(g,label,cls,msgEl,asSave){
       var s=el('span','',' Hazırlanıyor… '+dlPct(g.id));s.dataset.dlt=g.id;s.dataset.pre=' Hazırlanıyor… ';s.setAttribute('aria-live','off');
       b.appendChild(s);
     }
-    else if(cache.state==='dlerror'){b.disabled=false;b.textContent='İndirilemedi, tekrar dene';}
+    else if(cache.state==='dlerror'){b.disabled=false;b.textContent=(cache.err&&cache.err.notYet)?'Henüz yüklenmedi, tekrar dene':'İndirilemedi, tekrar dene';}
     else if(cache.state==='error'){b.disabled=false;b.textContent='Dosya okunamadı, tekrar dene';}
     else if(cache.state==='missing'){b.disabled=true;b.textContent='Önce dosyayı seç (yukarıda)';}
     else{b.disabled=false;b.textContent=label;}
@@ -770,7 +775,8 @@ function paintMediaBox(box){
     box.appendChild(dw);
   }else if(cache.state==='dlerror'){
     var ew=el('div','ph');
-    var em=el('p','msg err','İndirilemedi: '+errText(cache.err));em.setAttribute('role','status');ew.appendChild(em);
+    var ny=!!(cache.err&&cache.err.notYet);
+    var em=el('p',ny?'msg':'msg err',ny?NOT_YET_MSG:'İndirilemedi: '+errText(cache.err));em.setAttribute('role','status');ew.appendChild(em);
     ew.appendChild(btn('Tekrar dene','yellow',function(){prefetch(g,repaintAll);repaintAll();}));
     box.appendChild(ew);
   }else if(cache.state==='error'){
@@ -1640,7 +1646,8 @@ function route(keep){
 }
 window.addEventListener('hashchange',function(){route();});
 /* on plana gelince / baglanti donunce: acik kart indirilemediyse yeniden dene, kuyrugu yeniden baslat
-   (iOS arka planda fetch'i keser) */
+   (iOS arka planda fetch'i keser). Hata nedeni ne olursa olsun (404 "henuz yuklenmedi" dahil) yeniden denenir:
+   acik kart dlerror ise prefetch, kuyruk her startPump'ta tried listesini sifirlar. */
 function resume(){
   if(!DB||!cloudOn())return;
   if(cache.id&&cache.state==='dlerror'){var g=findById(cache.id);if(g){prefetch(g,repaintAll);repaintAll();}}
