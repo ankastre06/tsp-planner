@@ -1593,6 +1593,7 @@ function renderSettings(){
   APP.appendChild(el('h2','','Takvim alarmı'));
   var tc=el('section','card');
   tc.appendChild(el('p','meta','Her gönderi için yayın saatinden 5 dakika önce alarm kuran takvim dosyası üretir (güncel tarihlerle). Bağlantılar uygulamanın adresine gider.'));
+  tc.appendChild(el('p','meta',"Paylaş menüsünde Takvim görünmezse: 'Dosyalar'a Kaydet' seç, sonra Dosyalar uygulamasında takvim dosyasına dokun → 'Tümünü Ekle'. Ya da Safari sekmesinde 'Takvim dosyasını indir (.ics)' düğmesine bas → 'Tümünü Ekle'."));
   tc.appendChild(el('p','note',ICS_TIP));
   var tmsg=el('div','msg');tmsg.setAttribute('role','status');
   var tb=btn('Takvime ekle (paylaş menüsü)','yellow',function(){icsShare(tmsg);});
