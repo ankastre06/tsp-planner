@@ -162,6 +162,8 @@ details ul{margin:6px 0;padding-left:18px;word-break:break-all}
 .dlbar>span{flex:1;min-width:0}
 .dlbar .btn{width:auto;flex:none;margin:0;padding:8px 14px}
 .mediabox progress{max-width:280px}
+.a2hs{margin:-8px 0 12px;font-size:13px;line-height:1.35;color:var(--mute)}
+.meta.nosave{margin:8px 2px 0}
 </style>
 </head>
 <body>
@@ -200,6 +202,10 @@ var PUMP={on:false,again:false,tried:{},quota:false};
 var STALL_MS=30000;     /* bu sure hic bayt gelmezse indirme kesilir */
 var LAST_HIDDEN=0;      /* uygulamanin en son arka plana gittigi an */
 var NOT_YET_MSG='Bu dosya henüz buluta yüklenmedi. Yüklenince kendiliğinden inecek.';  /* indirmede 404 */
+var NOSAVE_MSG='Dosya telefona kaydedilemedi; uygulama açıkken paylaşabilirsin. Uygulamayı ana ekrandaki simgeden açman önerilir.';
+var MEM={};             /* IndexedDB'ye yazilamayan indirmeler: yalniz bu oturumda bellekte {mkey:{blob,type,t}} */
+var MEM_MAX=3;          /* bellekte en cok bu kadar dosya (videolar buyuk) */
+var STORE_FAIL=null;    /* son medya yazma hatasi; doluyken kuyruk kendiliginden indirmez (sonsuz dongu olmaz) */
 
 /* ================= IndexedDB ================= */
 function openDB(){
@@ -289,7 +295,7 @@ function fmtDate(g){
 function mb(n){return (n/1048576).toFixed(n<10485760?1:0)+' MB';}
 function baseName(s){return String(s||'').split('/').pop().split('\\').pop();}
 function mkey(g){return baseName(g.medya).toLowerCase();}
-function hasMedia(g){return !!HAVE[mkey(g)];}
+function hasMedia(g){var k=mkey(g);return !!(HAVE[k]||MEM[k]);}
 function isVideo(g){return /\.(mp4|mov|m4v)$/i.test(g.medya);}
 function mimeOf(name,fallback){
   var m=String(name).toLowerCase();
@@ -383,19 +389,19 @@ function copyBtn(label,text,cls){
 /* ================= medya onbellegi (kart acilinca File hazir) ================= */
 function resetCache(){
   if(cache.objUrl){try{URL.revokeObjectURL(cache.objUrl);}catch(e){}}
-  cache={id:null,file:null,objUrl:null,state:'idle',err:null};
+  cache={id:null,file:null,objUrl:null,state:'idle',err:null,mem:false};
 }
 function prefetch(g,onChange){
   resetCache();
   cache.id=g.id;cache.state='loading';
   var myId=g.id;
-  idbGet('media',mkey(g)).then(function(rec){
+  getMedia(mkey(g)).then(function(r){
     if(cache.id!==myId)return;
-    if(!rec||!rec.blob){
+    if(!r){
       if(cloudOn()){fetchToCard(g,onChange);return;}
       cache.state='missing';onChange();return;
     }
-    setCacheFile(g,rec.blob,rec.type);
+    setCacheFile(g,r.blob,r.type,r.mem);
     onChange();
   }).catch(function(e){
     if(cache.id!==myId)return;
@@ -403,12 +409,12 @@ function prefetch(g,onChange){
   });
 }
 /* File nesnesi paylasimdan ONCE hazirlanir: navigator.share dokunusta await'siz cagrilir (iOS kurali). */
-function setCacheFile(g,blob,type){
+function setCacheFile(g,blob,type,mem){
   type=type||g.mime||mimeOf(g.medya);
   var f;
   try{f=new File([blob],baseName(g.medya),{type:type});}
   catch(e){f=new Blob([blob],{type:type});try{f.name=baseName(g.medya);}catch(_){}}
-  cache.file=f;cache.objUrl=URL.createObjectURL(f);cache.state='ready';
+  cache.file=f;cache.objUrl=URL.createObjectURL(f);cache.state='ready';cache.mem=!!mem;
 }
 /* kart acik, dosya telefonda yok: hemen indir (kuyruktaki ayni indirme varsa onu paylasir) */
 function fetchToCard(g,onChange){
@@ -416,7 +422,8 @@ function fetchToCard(g,onChange){
   cache.state='downloading';onChange();
   download(g).then(function(blob){
     if(cache.id!==myId)return;
-    setCacheFile(g,blob);onChange();
+    var k=mkey(g);
+    setCacheFile(g,blob,null,!HAVE[k]&&!!MEM[k]);onChange();
   },function(e){
     if(cache.id!==myId)return;
     /* indirme sirasinda uygulama arka plana gittiyse ve simdi on plandaysa bir kez kendiliginden yeniden dene
@@ -531,9 +538,10 @@ function download(g){
     if(!cloudOn()||CLOUD.kod!==kod)throw uErr('Bulut bağlantısı değişti.');
     var type=g.mime||mimeOf(g.medya);
     if(blob.type!==type)blob=new Blob([blob],{type:type});
-    return idbPut('media',k,{name:baseName(g.medya),type:type,size:blob.size,blob:blob,t:Date.now()}).then(function(){return blob;});
+    /* yazilamazsa (Ozel Tarama, kota, WebKit) dosya bellekte kalir: indirme yine basarili sayilir */
+    return saveMedia(k,baseName(g.medya),type,blob).then(function(){return blob;});
   }).then(function(blob){
-    HAVE[k]=true;delete DL[g.id];delete INFLIGHT[k];dlUi(g.id);
+    delete DL[g.id];delete INFLIGHT[k];dlUi(g.id);
     return blob;
   },function(e){
     disarm();
@@ -577,10 +585,14 @@ function evict(){
 }
 function startPump(){
   if(!DB||!cloudOn())return;
+  /* telefona yazilamiyorsa kuyruk kendiliginden indirmez (bellek dolmasin, sonsuz dongu olmasin);
+     acik kart yine indirir. "Tekrar dene" STORE_FAIL'i sifirlayip bir kez dener. */
+  if(STORE_FAIL){paintDlBar();return;}
   if(PUMP.on){PUMP.again=true;return;}
   PUMP.on=true;PUMP.tried={};PUMP.quota=false;
   function step(){
     if(!cloudOn()){PUMP.on=false;return;}
+    if(STORE_FAIL){PUMP.on=false;PUMP.again=false;PUMP.quota=isQuota(STORE_FAIL);paintDlBar();return;}
     var next=targets().filter(function(g){return !PUMP.tried[g.id];})[0];
     if(!next){
       PUMP.on=false;paintDlBar();
@@ -597,7 +609,7 @@ function startPump(){
 }
 function retryAll(){
   Object.keys(DL).forEach(function(id){if(DL[id].state==='error')delete DL[id];});
-  PUMP.quota=false;refreshBadges();
+  PUMP.quota=false;STORE_FAIL=null;refreshBadges();
   if(cache.id&&cache.state==='dlerror'){var g=findById(cache.id);if(g){prefetch(g,repaintAll);repaintAll();}}
   startPump();
 }
@@ -625,7 +637,7 @@ function paintDlBar(){
   var ids=Object.keys(DL);
   var act=ids.filter(function(id){return DL[id].state==='loading';});
   var err=ids.filter(function(id){return DL[id].state==='error';});
-  var mode=!cloudOn()?'':PUMP.quota?'quota':act.length?'act':err.length?'err':'';
+  var mode=!cloudOn()?'':PUMP.quota?'quota':act.length?'act':STORE_FAIL?'nosave':err.length?'err':'';
   bar.hidden=!mode;
   if(bar.dataset.mode!==mode){
     bar.dataset.mode=mode;bar.textContent='';
@@ -640,6 +652,8 @@ function paintDlBar(){
     tx.textContent='⬇ İndiriliyor: '+(g?g.ad:'')+' '+dlPct(act[0])+(q?' · '+q+' sırada':'');
   }else if(mode==='quota'){
     tx.textContent='Telefonda yer kalmadı; indirme durdu. Yer açıp tekrar dene.';
+  }else if(mode==='nosave'){
+    tx.textContent=NOSAVE_MSG;
   }else if(mode==='err'){
     var nyN=err.filter(function(id){var e=DL[id].err;return !!(e&&e.notYet);}).length;
     if(nyN===err.length)tx.textContent=(nyN===1?'Bu dosya':nyN+' dosya')+' henüz buluta yüklenmedi. Yüklenince kendiliğinden inecek.';
@@ -648,7 +662,7 @@ function paintDlBar(){
 }
 function cacheStats(){
   var n=0,bytes=0,unk=[];
-  DATA.forEach(function(g){if(hasMedia(g)){n++;if(+g.boyut)bytes+=+g.boyut;else unk.push(mkey(g));}});
+  DATA.forEach(function(g){if(HAVE[mkey(g)]){n++;if(+g.boyut)bytes+=+g.boyut;else unk.push(mkey(g));}});   /* yalniz telefona yazilanlar */
   if(!unk.length)return Promise.resolve({n:n,bytes:bytes});
   return Promise.all(unk.map(function(k){return idbGet('media',k).then(function(r){return (r&&r.size)||0;},function(){return 0;});}))
     .then(function(a){a.forEach(function(s){bytes+=s;});return {n:n,bytes:bytes};});
@@ -749,6 +763,7 @@ function paintMediaBox(box){
     }else{
       var im=document.createElement('img');im.className='media';im.src=cache.objUrl;im.alt='Gönderi görseli';box.appendChild(im);
     }
+    if(cache.mem){var nn=el('p','meta nosave',NOSAVE_MSG);nn.setAttribute('role','note');box.appendChild(nn);}
   }else if(cache.state==='missing'){
     var w=el('div','ph');
     w.appendChild(el('p','','Bu gönderinin dosyası telefonda yok.'));
@@ -811,12 +826,50 @@ function readText(f){
   if(f.text)return f.text();
   return new Promise(function(res,rej){var fr=new FileReader();fr.onload=function(){res(fr.result);};fr.onerror=function(){rej(fr.error);};fr.readAsText(f);});
 }
-/* Secilen dosya gecici olabilir (iOS): icerigi okuyup kendi Blob'umuz olarak sakla. */
+/* Medya IndexedDB'ye Blob degil ArrayBuffer olarak yazilir: WebKit (iOS Safari, ozellikle Ozel Tarama)
+   Blob yazarken "Error preparing Blob/File data to be stored in object store" verebiliyor.
+   Kayit: {name,type,size,buf,t}. Eski kayitlar {blob} olabilir; okurken ikisi de desteklenir. */
+function putMediaBuf(k,name,type,buf){
+  return idbPut('media',k,{name:name,type:type,size:buf.byteLength,buf:buf,t:Date.now()});
+}
+function recBlob(rec){
+  if(!rec)return null;
+  if(rec.buf)return new Blob([rec.buf],{type:rec.type||''});
+  return rec.blob||null;
+}
+/* once IndexedDB, yoksa bellek yedegi: {blob,type,mem} ya da null */
+function getMedia(k){
+  function fromMem(){var m=MEM[k];return m?{blob:m.blob,type:m.type,mem:true}:null;}
+  return idbGet('media',k).then(function(rec){
+    var b=recBlob(rec);
+    return b?{blob:b,type:rec.type,mem:false}:fromMem();
+  },function(e){var m=fromMem();if(m)return m;throw e;});
+}
+/* bellek yedegi: en cok MEM_MAX dosya (acik kartinki korunur), en eskisi atilir */
+function memPut(k,blob,type){
+  delete MEM[k];
+  var cg=cache.id?findById(cache.id):null,keep=cg?mkey(cg):'';
+  var ks=Object.keys(MEM).filter(function(x){return x!==keep;}).sort(function(a,b){return MEM[a].t-MEM[b].t;});
+  while(ks.length>=MEM_MAX)delete MEM[ks.shift()];
+  MEM[k]={blob:blob,type:type,t:Date.now()};
+}
+/* indirilen dosyayi telefona yaz. Yazilamazsa hata yutulmaz (STORE_FAIL, konsol) ama kart bozulmaz:
+   dosya bu oturum icin bellekte tutulur, Paylas/Kaydet calisir. */
+function saveMedia(k,name,type,blob){
+  return readBuf(blob).then(function(buf){return putMediaBuf(k,name,type,buf);}).then(function(){
+    delete MEM[k];HAVE[k]=true;STORE_FAIL=null;return true;
+  },function(e){
+    memPut(k,blob,type);
+    STORE_FAIL=e||new Error('Kaydedilemedi');
+    try{console.warn('Medya telefona kaydedilemedi:',e);}catch(_){}
+    return false;
+  });
+}
+/* Secilen dosya gecici olabilir (iOS): icerigi okuyup ArrayBuffer olarak sakla. */
 function storeMedia(g,f){
   var type=mimeOf(g.medya,f.type);
   return readBuf(f).then(function(buf){
-    var blob=new Blob([buf],{type:type});
-    return idbPut('media',mkey(g),{name:baseName(g.medya),type:type,size:blob.size,blob:blob,t:Date.now()});
+    return putMediaBuf(mkey(g),baseName(g.medya),type,buf);
   });
 }
 function requestPersist(){
@@ -1274,9 +1327,9 @@ function clearThumbs(){thumbUrls.forEach(function(u){try{URL.revokeObjectURL(u);
 var thumbObs=null;
 function loadThumb(t){
   var g=findById(t.dataset.id);if(!g||isVideo(g)||!hasMedia(g))return;
-  idbGet('media',mkey(g)).then(function(rec){
-    if(!rec||!rec.blob||!t.isConnected)return;
-    var u=URL.createObjectURL(rec.blob);thumbUrls.push(u);t.style.backgroundImage='url("'+u+'")';t.textContent='';
+  getMedia(mkey(g)).then(function(r){
+    if(!r||!t.isConnected)return;
+    var u=URL.createObjectURL(r.blob);thumbUrls.push(u);t.style.backgroundImage='url("'+u+'")';t.textContent='';
   }).catch(function(){});
 }
 function header(sub){
@@ -1286,7 +1339,16 @@ function header(sub){
   if(sub)hd.appendChild(el('small','',sub));
   head.appendChild(img);head.appendChild(hd);
   if(DATA.length){var gear=el('a','gear','⚙');gear.href='#ayarlar';gear.setAttribute('aria-label','Ayarlar');head.appendChild(gear);}
-  return head;
+  if(!inSafariTab())return head;
+  var fr=document.createDocumentFragment();fr.appendChild(head);
+  fr.appendChild(el('p','a2hs','En iyi sonuç için: Paylaş > Ana Ekrana Ekle, sonra simgeden aç.'));
+  return fr;
+}
+/* iPhone/iPad'de Safari sekmesinde mi (ana ekran simgesinden acilmamis)? */
+function inSafariTab(){
+  var ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  var standalone=navigator.standalone===true||!!(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches);
+  return ios&&!standalone;
 }
 function listItem(g,cls){
   var a=el('a','item');a.href='#'+g.id;
@@ -1548,7 +1610,7 @@ function renderSettings(){
     del.disabled=true;dmsg.className='msg';dmsg.textContent='Siliniyor…';
     idbClearAll().then(function(){
       DATA=[];BASE=[];PLAN={};HIST=[];CAL={kirli:false,seq:1};DONE={};HAVE={};resetCache();
-      CLOUD=null;DL={};EXTRA={};
+      CLOUD=null;DL={};EXTRA={};MEM={};STORE_FAIL=null;
       history.replaceState(null,'',location.pathname+location.search);
       route();
     }).catch(function(e){del.disabled=false;dmsg.className='msg err';dmsg.textContent='Silinemedi: '+((e&&e.message)||e);});
