@@ -484,7 +484,13 @@ function connectCloud(kod,stillOk){
     if(stillOk&&!stillOk())throw uErr('Bulut bağlantısı değişti.');
     var c={kod:kod,t:Date.now()};
     return idbPutMany('kv',{gonderiler:arr,bulut:c}).then(function(){
-      BASE=arr;CLOUD=c;EXTRA={};PUMP.quota=false;
+      /* yazma surerken veri silindiyse / yerel paket yuklendiyse bellegi degistirme */
+      if(stillOk&&!stillOk())throw uErr('Bulut bağlantısı değişti.');
+      /* ayni kodla yenileme: "Tumunu indir" kuyrugu korunur, listede kalmayanlar ayiklanir.
+         kod/baglanti degistiyse kuyruk sifirlanir. */
+      var ayniKod=cloudOn()&&CLOUD.kod===kod,yeniEx={};
+      if(ayniKod){var ids0={};arr.forEach(function(g){ids0[g.id]=1;});Object.keys(EXTRA).forEach(function(id){if(ids0[id])yeniEx[id]=1;});}
+      BASE=arr;CLOUD=c;EXTRA=yeniEx;PUMP.quota=false;
       Object.keys(DL).forEach(function(id){if(DL[id].state!=='loading')delete DL[id];});
       applyPlan();
       requestPersist();
@@ -497,15 +503,18 @@ function connectCloud(kod,stillOk){
 }
 /* bagli koddan listeyi yenile. Ayni anda tek istek: suren varsa onun sonucunu paylasir.
    r.changed: liste icerigi (herhangi bir alan) degisti mi. */
-var REFRESH={p:null,last:0};
+var REFRESH={p:null,kod:null,last:0};
 function refreshCloud(){
-  if(REFRESH.p)return REFRESH.p;
-  var kod=CLOUD.kod,before=JSON.stringify(BASE);
+  /* suren yenileme yalniz ayni kod icinse paylasilir; kod degistiyse yeni yenileme baslar */
+  if(REFRESH.p&&REFRESH.kod===CLOUD.kod)return REFRESH.p;
+  var kod=CLOUD.kod,before=JSON.stringify(BASE),pr;
   REFRESH.last=Date.now();
-  REFRESH.p=connectCloud(kod,function(){return cloudOn()&&CLOUD.kod===kod;}).then(function(r){
-    REFRESH.p=null;r.changed=JSON.stringify(BASE)!==before;return r;
-  },function(e){REFRESH.p=null;throw e;});
-  return REFRESH.p;
+  pr=connectCloud(kod,function(){return cloudOn()&&CLOUD.kod===kod;}).then(function(r){
+    if(REFRESH.p===pr){REFRESH.p=null;REFRESH.kod=null;}
+    r.changed=JSON.stringify(BASE)!==before;return r;
+  },function(e){if(REFRESH.p===pr){REFRESH.p=null;REFRESH.kod=null;}throw e;});
+  REFRESH.p=pr;REFRESH.kod=kod;
+  return pr;
 }
 /* acilista (force) ve on plana donunce (en az 5 dk arayla) sessiz yenileme.
    Yalniz degisiklik varsa kisa toast; hata (cevrimdisi vb.) sessiz gecer. */
