@@ -477,9 +477,11 @@ function fetchManifest(kod){
   });
 }
 /* kodla baglan / listeyi yenile. Takvim duzenlemeleri (plan, gecmis, takvim) ve Paylastim isaretleri korunur. */
-function connectCloud(kod){
+function connectCloud(kod,stillOk){
   var oldIds={},oldMedia={};BASE.forEach(function(b){oldIds[b.id]=1;oldMedia[b.id]=b.medya;});
   return fetchManifest(kod).then(function(arr){
+    /* yenileme suresince kod degistiyse / baglanti kapandiysa eski listeyi yazma */
+    if(stillOk&&!stillOk())throw uErr('Bulut bağlantısı değişti.');
     var c={kod:kod,t:Date.now()};
     return idbPutMany('kv',{gonderiler:arr,bulut:c}).then(function(){
       BASE=arr;CLOUD=c;EXTRA={};PUMP.quota=false;
@@ -492,6 +494,35 @@ function connectCloud(kod){
       return {sayi:arr.length,yeni:yeni,giden:giden,degisen:degisen};
     });
   });
+}
+/* bagli koddan listeyi yenile. Ayni anda tek istek: suren varsa onun sonucunu paylasir.
+   r.changed: liste icerigi (herhangi bir alan) degisti mi. */
+var REFRESH={p:null,last:0};
+function refreshCloud(){
+  if(REFRESH.p)return REFRESH.p;
+  var kod=CLOUD.kod,before=JSON.stringify(BASE);
+  REFRESH.last=Date.now();
+  REFRESH.p=connectCloud(kod,function(){return cloudOn()&&CLOUD.kod===kod;}).then(function(r){
+    REFRESH.p=null;r.changed=JSON.stringify(BASE)!==before;return r;
+  },function(e){REFRESH.p=null;throw e;});
+  return REFRESH.p;
+}
+/* acilista (force) ve on plana donunce (en az 5 dk arayla) sessiz yenileme.
+   Yalniz degisiklik varsa kisa toast; hata (cevrimdisi vb.) sessiz gecer. */
+function autoRefresh(force){
+  if(!DB||!cloudOn()||REFRESH.p)return;
+  if(!force&&Date.now()-REFRESH.last<5*60*1000)return;
+  if(navigator.onLine===false)return;
+  refreshCloud().then(function(r){
+    if(!r.changed)return;
+    var ozet=[];
+    if(r.yeni)ozet.push(r.yeni+' yeni');if(r.giden)ozet.push(r.giden+' kaldırıldı');if(r.degisen)ozet.push(r.degisen+' dosyası değişti');
+    var t=document.getElementById('toast');
+    var undoOpen=!t.hidden&&!document.getElementById('toastundo').hidden;   /* "Geri al" toast'ini ezme */
+    if(!undoOpen)toast('Takvim güncellendi'+(ozet.length?': '+ozet.join(', '):'')+'.',false);
+    if(!SHEET)route(true);else refreshBadges();   /* acik alt sayfayi kapatma */
+    startPump();
+  },function(){});
 }
 function dlPct(id){
   var d=DL[id];if(!d||d.state!=='loading')return '';
@@ -1542,7 +1573,7 @@ function renderSettings(){
     var rmsg=el('div','msg');rmsg.setAttribute('role','status');
     var rb2=btn('Takvimi buluttan yenile','yellow',function(){
       rb2.disabled=true;rmsg.className='msg';rmsg.textContent='Liste alınıyor…';
-      connectCloud(CLOUD.kod).then(function(r){
+      refreshCloud().then(function(r){
         rb2.disabled=false;
         var ozet=[r.sayi+' gönderi'];
         if(r.yeni)ozet.push(r.yeni+' yeni');if(r.giden)ozet.push(r.giden+' kaldırıldı');if(r.degisen)ozet.push(r.degisen+' dosyası değişti');
@@ -1715,6 +1746,7 @@ function resume(){
   if(!DB||!cloudOn())return;
   if(cache.id&&cache.state==='dlerror'){var g=findById(cache.id);if(g){prefetch(g,repaintAll);repaintAll();}}
   startPump();
+  autoRefresh(false);
 }
 document.addEventListener('visibilitychange',function(){
   if(document.visibilityState==='visible')resume();else LAST_HIDDEN=Date.now();
@@ -1740,7 +1772,7 @@ openDB().then(function(db){
     card:function(){return {id:cache.id,state:cache.state,size:cache.file?cache.file.size:0};},
     dl:function(){var o={};Object.keys(DL).forEach(function(k){o[k]={state:DL[k].state,loaded:DL[k].loaded,total:DL[k].total};});return o;}};
   /* ilk cizimden once eski dosyalari temizle: rozetler dogru cizilsin */
-  return evict().catch(function(){return 0;}).then(function(){route();startPump();});
+  return evict().catch(function(){return 0;}).then(function(){route();startPump();autoRefresh(true);});
 }).catch(function(e){
   APP.textContent='';
   APP.appendChild(el('p','msg err','Depolama açılamadı: '+((e&&e.message)||e)+'. Özel Tarama (Private) modunda IndexedDB çalışmayabilir.'));
